@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { goto } from '$app/navigation';
   import { onMount } from 'svelte';
 
   let coreHealth = $state<{
@@ -56,12 +57,12 @@
 <div class="card">
   <h2>Quick actions</h2>
   <div class="form-grid cols-2">
-    <a href="/patients/new"><button class="primary">Register patient</button></a>
-    <a href="/patients"><button>Patient list</button></a>
-    <a href="/import"><button class="primary">Import from SmartCare</button></a>
-    <a href="/encounters/triage"><button>Start triage</button></a>
-    <a href="/dashboards"><button>Dashboards</button></a>
-    <a href="/conflicts"><button>Conflict queue</button></a>
+    <button class="primary" onclick={() => goto("/patients/new")}>Register patient</button>
+    <button onclick={() => goto("/patients")}>Patient list</button>
+    <button class="primary" onclick={() => goto("/import")}>Import from SmartCare</button>
+    <button onclick={() => goto("/encounters/triage")}>Start triage</button>
+    <button onclick={() => goto("/dashboards")}>Dashboards</button>
+    <button onclick={() => goto("/conflicts")}>Conflict queue</button>
   </div>
 </div>
 

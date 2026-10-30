@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { goto } from '$app/navigation';
   import { onMount } from 'svelte';
   import { page } from '$app/state';
   import {
@@ -118,7 +119,7 @@
 </script>
 
 <div class="flex items-center mb-4 gap-2">
-  <a href="/patients"><button>← Back</button></a>
+  <button onclick={() => goto("/patients")}>← Back</button>
 </div>
 
 {#if loading}
@@ -145,10 +146,10 @@
   <div class="card">
     <h2>Clinical actions</h2>
     <div class="form-grid cols-2">
-      <a href="/encounters/triage?patient={patient.id}"><button class="primary">🩺 Start triage</button></a>
-      <a href="/encounters/consultation?patient={patient.id}"><button class="primary">📋 New consultation</button></a>
-      <a href="/encounters/prescribe?patient={patient.id}"><button>✍️ Prescribe medication</button></a>
-      <a href="/pharmacy/dispense?patient={patient.id}"><button>📦 Pharmacy dispense</button></a>
+      <button class="primary" onclick={() => goto(`/encounters/triage?patient=${patient.id}`)}>🩺 Start triage</button>
+      <button class="primary" onclick={() => goto(`/encounters/consultation?patient=${patient.id}`)}>📋 New consultation</button>
+      <button onclick={() => goto(`/encounters/prescribe?patient=${patient.id}`)}>✍️ Prescribe medication</button>
+      <button onclick={() => goto(`/pharmacy/dispense?patient=${patient.id}`)}>📦 Pharmacy dispense</button>
     </div>
   </div>
 
@@ -183,14 +184,14 @@
   </div>
 
   <div class="card">
-    <div class="tabs">
-      <button class="tab" class:active={activeTab === 'encounters'} onclick={() => (activeTab = 'encounters')}>
+    <div class="tabs" role="tablist" aria-label="Patient records">
+      <button class="tab" role="tab" aria-selected={activeTab === 'encounters'} tabindex={activeTab === 'encounters' ? 0 : -1} class:active={activeTab === 'encounters'} onclick={() => (activeTab = 'encounters')}>
         Encounters ({encounters.length})
       </button>
-      <button class="tab" class:active={activeTab === 'observations'} onclick={() => (activeTab = 'observations')}>
+      <button class="tab" role="tab" aria-selected={activeTab === 'observations'} tabindex={activeTab === 'observations' ? 0 : -1} class:active={activeTab === 'observations'} onclick={() => (activeTab = 'observations')}>
         Observations ({observations.length})
       </button>
-      <button class="tab" class:active={activeTab === 'medications'} onclick={() => (activeTab = 'medications')}>
+      <button class="tab" role="tab" aria-selected={activeTab === 'medications'} tabindex={activeTab === 'medications' ? 0 : -1} class:active={activeTab === 'medications'} onclick={() => (activeTab = 'medications')}>
         Medications ({medications.length})
       </button>
     </div>
@@ -213,6 +214,7 @@
         </div>
       {:else}
         <p class="muted">No encounters recorded yet.</p>
+      <button class="primary mt-2" onclick={() => goto(`/encounters/triage?patient=${patient!.id}`)}>🩺 Start triage</button>
       {/if}
     {:else if activeTab === 'observations'}
       {#if observations.length > 0}
@@ -231,6 +233,7 @@
         </div>
       {:else}
         <p class="muted">No observations recorded yet.</p>
+      <button class="mt-2" onclick={() => goto(`/encounters/triage?patient=${patient!.id}`)}>Record vitals</button>
       {/if}
     {:else if activeTab === 'medications'}
       {#if medications.length > 0}
@@ -250,6 +253,7 @@
         </div>
       {:else}
         <p class="muted">No medications prescribed yet.</p>
+      <button class="mt-2" onclick={() => goto(`/encounters/prescribe?patient=${patient!.id}`)}>✍️ Prescribe medication</button>
       {/if}
     {/if}
   </div>

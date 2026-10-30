@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { goto } from '$app/navigation';
   import { onMount } from 'svelte';
 
   let sourceType = $state<'fhir' | 'db' | 'csv' | 'auto'>('auto');
@@ -10,6 +11,13 @@
   let error = $state('');
   let importHistory = $state<any[]>([]);
 
+  // CSV upload state
+  let csvFile = $state<File | null>(null);
+  let csvFileName = $state('');
+  let csvRows = $state<any[]>([]);
+  let csvParseError = $state('');
+  let fileInput = $state<HTMLInputElement | null>(null);
+
   async function runImport() {
     importing = true;
     error = '';
@@ -18,7 +26,9 @@
     try {
       let patients: any[] = [];
 
-      if (sourceType === 'fhir' || sourceType === 'auto') {
+      if (sourceType === 'csv' && csvRows.length > 0) {
+        patients = csvRows;
+      } else if (sourceType === 'fhir' || sourceType === 'auto') {
         const resp = await fetch(`${sourceUrl}/Patient?_count=1000`);
         if (resp.ok) {
           const bundle = await resp.json();
@@ -109,11 +119,86 @@
       .catch(() => {});
   }
 
+  function triggerFilePicker() {
+    fileInput?.click();
+  }
+
+  function parseCsv(text: string): any[] {
+    const lines = text.split(/\r?\n/).filter(l => l.trim() !== '');
+    if (lines.length < 2) throw new Error('CSV must include a header row and at least one data row.');
+    // Simple CSV parser handling quoted fields
+    function splitLine(line: string): string[] {
+      const out: string[] = [];
+      let cur = '';
+      let inQuotes = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"') {
+          if (inQuotes && line[i + 1] === '"') { cur += '"'; i++; }
+          else inQuotes = !inQuotes;
+        } else if (ch === ',' && !inQuotes) {
+          out.push(cur); cur = '';
+        } else {
+          cur += ch;
+        }
+      }
+      out.push(cur);
+      return out.map(v => v.trim());
+    }
+    const headers = splitLine(lines[0]).map(h => h.toLowerCase());
+    const required = ['smartcard_no', 'surname', 'firstname'];
+    for (const r of required) {
+      if (!headers.includes(r)) throw new Error(`Missing required column: ${r}`);
+    }
+    const rows: any[] = [];
+    for (let i = 1; i < lines.length; i++) {
+      const vals = splitLine(lines[i]);
+      if (vals.every(v => v === '')) continue;
+      const obj: Record<string, string> = {};
+      headers.forEach((h, idx) => { obj[h] = vals[idx] ?? ''; });
+      rows.push(obj);
+    }
+    return rows;
+  }
+
+  async function handleFileSelect(e: Event) {
+    csvParseError = '';
+    csvRows = [];
+    const input = e.target as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) return;
+    csvFile = file;
+    csvFileName = file.name;
+    try {
+      const text = await file.text();
+      const rows = parseCsv(text);
+      csvRows = rows.map(r => ({
+        resourceType: 'Patient',
+        identifier: [
+          ...(r.smartcard_no ? [{ system: 'http://patientspace.org/smartcard', value: r.smartcard_no }] : []),
+          ...(r.nrc ? [{ system: 'http://patientspace.org/nrc', value: r.nrc }] : []),
+        ],
+        name: [{
+          family: r.surname || '',
+          given: [r.firstname, r.othernames].filter(Boolean),
+        }],
+        gender: r.gender ? r.gender.toLowerCase() : undefined,
+        birthDate: r.birthdate || undefined,
+        telecom: r.phone ? [{ system: 'phone', value: r.phone }] : undefined,
+        address: r.address || r.district ? [{ text: [r.address, r.district].filter(Boolean).join(', ') }] : undefined,
+        extension: [{ url: 'http://patientspace.org/fhir/StructureDefinition/migrated-from-smartcare', valueString: 'csv' }],
+      }));
+    } catch (err) {
+      csvParseError = err instanceof Error ? err.message : 'Failed to parse CSV';
+      csvRows = [];
+    }
+  }
+
   onMount(checkMockServer);
 </script>
 
 <div class="flex items-center mb-4 gap-2">
-  <a href="/"><button>← Back</button></a>
+  <button onclick={() => goto("/")}>← Back</button>
   <h1 style="font-size:20px;font-weight:700;margin:0;flex:1">Import from SmartCare</h1>
 </div>
 
@@ -171,13 +256,35 @@
     </div>
   {:else if sourceType === 'csv'}
     <div class="card" style="background:var(--ps-accent-bg);border-color:var(--ps-accent)">
-      <p style="margin:0;font-size:14px">
-        <strong>CSV import requires the CLI tool.</strong><br><br>
-        Export patients from SmartCare as CSV, then run:
-        <br><code>cargo run -p patientspace-smartcare-adapter -- run \<br>
+      <p style="margin:0 0 12px;font-size:14px">
+        <strong>Upload a SmartCare CSV export</strong><br>
+        Expected columns: smartcard_no, nrc, surname, firstname, othernames, gender, birthdate, phone, district, address
+      </p>
+      <input
+        type="file"
+        accept=".csv,text/csv"
+        bind:this={fileInput}
+        onchange={handleFileSelect}
+        style="display:none"
+      />
+      <button onclick={triggerFilePicker} style="min-height:44px">
+        {csvFileName ? 'Choose another file' : 'Upload CSV file'}
+      </button>
+      {#if csvFileName}
+        <p style="margin:8px 0 0;font-size:13px">
+          Selected: <strong>{csvFileName}</strong> — {csvRows.length} patient{csvRows.length === 1 ? '' : 's'} parsed
+        </p>
+      {/if}
+      {#if csvParseError}
+        <p style="margin:8px 0 0;font-size:13px;color:var(--ps-danger)">{csvParseError}</p>
+      {/if}
+    </div>
+    <div class="card" style="background:var(--ps-bg);margin-top:12px">
+      <p style="margin:0;font-size:13px">
+        <strong>Or use the CLI tool:</strong><br>
+        <code>cargo run -p patientspace-smartcare-adapter -- run \<br>
         &nbsp;&nbsp;--source csv --source-url /path/to/patients.csv \<br>
         &nbsp;&nbsp;--target http://localhost:8080</code>
-        <br><br>Expected columns: smartcard_no, nrc, surname, firstname, othernames, gender, birthdate, phone, district, address
       </p>
     </div>
   {/if}
@@ -192,6 +299,10 @@
 {#if sourceType === 'fhir' || sourceType === 'auto'}
   <button class="primary w-full" onclick={runImport} disabled={importing} style="min-height:48px">
     {importing ? 'Importing...' : 'Start import'}
+  </button>
+{:else if sourceType === 'csv' && csvRows.length > 0}
+  <button class="primary w-full" onclick={runImport} disabled={importing} style="min-height:48px">
+    {importing ? 'Importing...' : `Import ${csvRows.length} patients from CSV`}
   </button>
 {/if}
 

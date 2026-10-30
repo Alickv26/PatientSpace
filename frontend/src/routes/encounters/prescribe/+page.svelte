@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { getPatient, displayName, type Patient } from '$lib/api/patient';
   import { onMount } from 'svelte';
@@ -47,7 +48,7 @@
       const dosageInstruction: Record<string, unknown> = {};
       if (dose) dosageInstruction.text = dose;
       if (frequency) dosageInstruction.timing = { repeat: { code: { coding: [{ system: 'http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation', code: frequency }] } } };
-      if (duration) { dosageInstruction.timing = dosageInstruction.timing || {}; if (dosageInstruction.timing) { dosageInstruction.timing.repeat = dosageInstruction.timing.repeat || {}; dosageInstruction.timing.repeat.boundsDuration = { value: parseInt(duration), unit: 'd', code: 'd' }; } }
+      if (duration) { dosageInstruction.timing = (dosageInstruction.timing as any) || {}; if (dosageInstruction.timing) { (dosageInstruction.timing as any).repeat = (dosageInstruction.timing as any).repeat || {}; (dosageInstruction.timing as any).repeat.boundsDuration = { value: parseInt(duration), unit: 'd', code: 'd' }; } }
       if (Object.keys(dosageInstruction).length > 0) body.dosageInstruction = [dosageInstruction];
 
       const resp = await fetch('/fhir/MedicationRequest', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -59,7 +60,7 @@
 </script>
 
 <div class="flex items-center mb-4 gap-2">
-  <a href="/patients"><button>← Back</button></a>
+  <button onclick={() => goto("/patients")}>← Back</button>
   <h1 style="font-size:20px;font-weight:700;margin:0;flex:1">Prescribe</h1>
 </div>
 

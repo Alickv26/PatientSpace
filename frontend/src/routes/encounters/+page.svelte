@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { goto } from '$app/navigation';
   import { onMount } from 'svelte';
 
   let encounters = $state<any[]>([]);
@@ -62,7 +63,7 @@
     <p class="muted" style="font-size:13px;margin-top:8px">
       To create an encounter: open a patient → click "Start triage" or "New consultation".
     </p>
-    <a href="/patients"><button class="primary mt-2">Find a patient</button></a>
+    <button class="primary mt-2" onclick={() => goto("/patients")}>Find a patient</button>
   </div>
 {:else}
   <div class="table-wrap">

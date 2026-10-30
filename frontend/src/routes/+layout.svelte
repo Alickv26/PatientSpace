@@ -123,7 +123,7 @@
         </span>
       {/if}
       <button class="icon" onclick={toggleTheme} aria-label="Toggle theme">
-        {theme === 'light' ? '🌙' : '☀️'}
+        {theme === 'light' ? '☀️' : '🌙'}
       </button>
     </div>
   </header>

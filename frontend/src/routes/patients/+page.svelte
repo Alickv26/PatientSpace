@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { goto } from '$app/navigation';
   import { onMount } from 'svelte';
   import {
     listPatients,
@@ -68,7 +69,7 @@
 
 <div class="flex items-center justify-between mb-4 flex-wrap gap-2">
   <h1 style="font-size:20px;font-weight:700;margin:0">Patients</h1>
-  <a href="/patients/new"><button class="primary">+ Register</button></a>
+  <button class="primary" onclick={() => goto("/patients/new")}>+ Register</button>
 </div>
 
 <div class="mb-4">
@@ -91,7 +92,7 @@
       <p class="muted">No patients match your search.</p>
     {:else}
       <p class="muted">No patients yet.</p>
-      <a href="/patients/new"><button class="primary mt-2">Register the first patient</button></a>
+      <button class="primary mt-2" onclick={() => goto("/patients/new")}>Register the first patient</button>
     {/if}
   </div>
 {:else}

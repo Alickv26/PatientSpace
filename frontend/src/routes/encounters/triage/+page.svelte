@@ -24,12 +24,20 @@
   let searchResults = $state<Patient[]>([]);
   let searching = $state(false);
 
+  let patientLoadError = $state('');
+  let loadingPatient = $state(false);
+
   onMount(async () => {
     if (patientId) {
+      loadingPatient = true;
+      patientLoadError = '';
       try {
         patient = await getPatient(patientId);
-      } catch {
+      } catch (err) {
         patient = null;
+        patientLoadError = err instanceof Error ? err.message : 'Failed to load patient';
+      } finally {
+        loadingPatient = false;
       }
     }
   });
@@ -127,7 +135,7 @@
 </script>
 
 <div class="flex items-center mb-4 gap-2">
-  <a href="/patients"><button>← Back</button></a>
+  <button onclick={() => goto("/patients")}>← Back</button>
   <h1 style="font-size:20px;font-weight:700;margin:0;flex:1">Triage</h1>
 </div>
 
@@ -213,6 +221,11 @@
       <p class="muted text-center" style="color:var(--ps-primary)">Saved! Redirecting to patient...</p>
     {/if}
   </form>
-{:else}
+{:else if loadingPatient}
   <div class="card"><p class="muted">Loading patient...</p></div>
+{:else if patientLoadError}
+  <div class="card" style="border-color:var(--ps-danger);color:var(--ps-danger)">{patientLoadError}</div>
+  <button onclick={() => goto('/patients')}>← Back to patients</button>
+{:else}
+  <div class="card"><p class="muted">No patient selected.</p></div>
 {/if}

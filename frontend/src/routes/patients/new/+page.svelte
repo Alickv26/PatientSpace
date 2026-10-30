@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { goto } from '$app/navigation';
   import { createPatient } from '$lib/api/patient';
 
   let smartcard = $state('');
@@ -35,7 +36,7 @@
 </script>
 
 <div class="flex items-center mb-4 gap-2">
-  <a href="/patients"><button>← Back</button></a>
+  <button onclick={() => goto("/patients")}>← Back</button>
   <h1 style="font-size:20px;font-weight:700;margin:0;flex:1">Register patient</h1>
 </div>
 

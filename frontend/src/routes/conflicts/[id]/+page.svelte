@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { goto } from '$app/navigation';
   import { onMount } from 'svelte';
   import { page } from '$app/state';
 
@@ -88,7 +89,7 @@
 </script>
 
 <div class="flex items-center mb-4 gap-2">
-  <a href="/conflicts"><button>← Back to queue</button></a>
+  <button onclick={() => goto("/conflicts")}>← Back to queue</button>
   <h1 style="font-size:20px;font-weight:700;margin:0;flex:1">Conflict Review</h1>
 </div>
 

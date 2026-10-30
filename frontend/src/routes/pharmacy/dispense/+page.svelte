@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { getPatient, displayName, type Patient } from '$lib/api/patient';
   import { onMount } from 'svelte';
@@ -47,7 +48,7 @@
 </script>
 
 <div class="flex items-center mb-4 gap-2">
-  <a href="/patients"><button>← Back</button></a>
+  <button onclick={() => goto("/patients")}>← Back</button>
   <h1 style="font-size:20px;font-weight:700;margin:0;flex:1">Pharmacy dispense</h1>
 </div>
 
@@ -77,10 +78,15 @@
       <div class="form-group"><label>Quantity dispensed</label><input type="number" bind:value={quantity} placeholder="30" /></div>
       <div class="form-group"><label>Batch number</label><input bind:value={batchNo} placeholder="e.g., BN-2026-001" style="font-family:monospace" /></div>
     </div>
-    <div class="card"><label class="triage-radio" class:selected.low={confirmed}>
-      <input type="checkbox" bind:checked={confirmed} style="width:auto;min-height:auto" />
-      <span>I confirm the medication and quantity are correct.</span>
-    </label></div>
+    <div class="card">
+      <label style="display:flex;align-items:center;gap:10px;cursor:pointer">
+        <input type="checkbox" bind:checked={confirmed} />
+        <span>I confirm the medication and quantity are correct.</span>
+      </label>
+      {#if !confirmed}
+        <p class="muted" style="font-size:12px;margin:8px 0 0">You must confirm before dispensing.</p>
+      {/if}
+    </div>
     <button class="primary w-full" type="submit" disabled={!confirmed || submitting} style="min-height:48px">{submitting ? 'Dispensing...' : 'Confirm dispense'}</button>
     {#if dispensed}<p class="muted text-center" style="color:var(--ps-primary)">Dispensed! Redirecting...</p>{/if}
   </form>

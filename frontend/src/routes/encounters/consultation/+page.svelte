@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { getPatient, displayName, type Patient } from '$lib/api/patient';
   import { onMount } from 'svelte';
@@ -89,7 +90,7 @@
 </script>
 
 <div class="flex items-center mb-4 gap-2">
-  <a href="/patients"><button>← Back</button></a>
+  <button onclick={() => goto("/patients")}>← Back</button>
   <h1 style="font-size:20px;font-weight:700;margin:0;flex:1">Consultation</h1>
 </div>
 
