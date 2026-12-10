@@ -277,6 +277,17 @@ cmd_logs() {
     }
 }
 
+cmd_reset() {
+    info "=== Resetting PatientSpace databases ==="
+    cmd_stop
+    echo ""
+    info "Deleting SQLite databases (all data will be lost)..."
+    rm -f "$ROOT_DIR/patientspace-hub.db" "$ROOT_DIR/patientspace-hub.db-wal" "$ROOT_DIR/patientspace-hub.db-shm"
+    rm -f "$ROOT_DIR/patientspace-dev.db" "$ROOT_DIR/patientspace-dev.db-wal" "$ROOT_DIR/patientspace-dev.db-shm"
+    info "Databases deleted. Run './dev.sh start' to recreate from scratch."
+    info "Then run './dev.sh seed' to load synthetic data."
+}
+
 # ---- Main ----
 
 case "${1:-start}" in
@@ -286,8 +297,9 @@ case "${1:-start}" in
     status)  cmd_status ;;
     seed)    cmd_seed ;;
     logs)    cmd_logs ;;
+    reset)   cmd_reset ;;
     *)
-        echo "Usage: ./dev.sh {start|stop|restart|status|seed|logs}"
+        echo "Usage: ./dev.sh {start|stop|restart|status|seed|logs|reset}"
         echo ""
         echo "  start    Start hub + core + frontend (default)"
         echo "  stop     Stop all services"
@@ -295,6 +307,7 @@ case "${1:-start}" in
         echo "  status   Show running status"
         echo "  seed     Seed 50 synthetic patients via the API"
         echo "  logs     Tail all log files"
+        echo "  reset    Delete databases and start fresh (use when migrations change)"
         exit 1
         ;;
 esac
