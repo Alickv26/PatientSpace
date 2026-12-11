@@ -431,36 +431,38 @@ SmartCare data is ingested as a **stream of resource versions** through the same
 
 ```rust
 trait SmartCareIngestAdapter {
-    fn iter_patient_versions(&mut self) -> impl Iterator<Item = Patient>;
-    fn iter_encounter_versions(&mut self) -> impl Iterator<Item = Encounter>;
-    fn iter_observation_versions(&mut self) -> impl Iterator<Item = Observation>;
-    // ... etc
+    fn iter_patients(&mut self) -> Box<dyn Iterator<Item = Result<Patient, AdapterError>> + '_>;
+    fn iter_encounters(&mut self) -> Box<dyn Iterator<Item = Result<Value, AdapterError>> + '_>;
+    fn iter_observations(&mut self) -> Box<dyn Iterator<Item = Result<Value, AdapterError>> + '_>;
 }
 ```
 
-Three adapters ship with v0.1:
+Only the FHIR adapter ships in v0.1:
 
-| Adapter | Source | When to use |
+| Adapter | Source | Status |
 |---|---|---|
-| `SmartCareFhirAdapter` | SmartCare Pro HIE (FHIR R4 endpoint) | Preferred — cleanest, no DB access required. Petauke IT just gives us an OAuth client. |
-| `SmartCareDbAdapter` | Direct read-only connection to SmartCare Pro's MySQL | When HIE is unavailable or batch export is too slow. Requires DB credentials. |
-| `SmartCareCsvAdapter` | SmartCare's CSV/XML export files | Fallback for Legacy / Plus installs that predate HIE. Manual file delivery. |
+| `SmartCareFhirAdapter` | SmartCare Pro HIE (FHIR R4 endpoint) | **Implemented.** Preferred — cleanest, no DB access required. |
+| `SmartCareDbAdapter` | Direct read-only connection to SmartCare Pro's MySQL | Planned. When HIE is unavailable or batch export is too slow. |
+| `SmartCareCsvAdapter` | SmartCare's CSV/XML export files | Planned. Fallback for Legacy / Plus installs that predate HIE. |
 
-The adapter is selected at install time via `patientspace migrate --source <adapter> --config <path>`.
+The FHIR adapter is configured with a base URL, an optional OAuth bearer token,
+and a page size. It is used by `patientspace-migrate`, the core import API, and
+the `/import` UI — all three share `crates/smartcare-adapter/src/pipeline.rs`.
+See [`smartcare-migration.md`](./smartcare-migration.md) for exact commands.
 
 ### 9.2 Migration workflow (Petauke)
 1. **Pre-flight (week before go-live)**: Site visit to Petauke. Install `patientspace-core` on a fresh NUC. Generate facility keypair. Pin hub public keys.
-2. **Source assessment**: Run `patientspace migrate --source fhir --dry-run --config smartcare.yml` to enumerate counts (N patients, M encounters, K observations) and detect data quality issues (duplicate Smartcard numbers, missing NRCs, orphaned encounters).
-3. **Identity crosswalk build**: For each SmartCare patient, generate a PatientSpace `resource_id`. Persist the mapping `(SmartCare patient UUID, Smartcard No., NRC) → PatientSpace resource_id` in the local `identity_crosswalk` table. This table itself is a synced resource (`IdentityCrosswalk`), so other facilities can look up "do I already know this patient?" without re-ingesting.
-4. **Bulk ingest**: Author genesis versions for every historical patient, encounter, observation, etc. Each version has:
+2. **Source assessment**: Start the core and open `/import` (or run `patientspace-migrate run --dry-run`). The dry run enumerates counts (N patients, M encounters, K observations) without writing anything.
+3. **Identity matching**: On import, patients are matched on Smartcard, then NRC. Encounters and observations are matched on the preserved `smartcare-source-id` extension, so re-running the import cannot duplicate records. There is no separate identity crosswalk table in v0.1.
+4. **Bulk ingest**: Every imported resource is written through the normal FHIR/PSEP path as a genesis version:
    - `author_facility_id = F-PETAUKE1` (Petauke "owns" its history).
-   - `vector_clock = { "F-PETAUKE1": 1 }` (or incrementing counter).
+   - `vector_clock` = the facility's next monotonic counter.
    - `parent_version_ids = []` (genesis).
-   - `created_at_unix_ms` = the original SmartCare timestamp (preserved for medico-legal continuity).
+   - `created_at_unix_ms` = the migration time. Clinical timestamps (`Encounter.period`, `Observation.effectiveDateTime`) are preserved in the resource payload.
    - `kind = clinical`.
-   - An extension `provenance: migrated-from-smartcare` with the source adapter name, source record ID, and migration timestamp.
-5. **Push to hub**: The migration produces thousands of genesis versions; the sync agent pushes them in batches. A typical district hospital with 50,000 patients × 5 years of history = ~2M events = ~4GB on the wire. Over a 3G connection at 1MB/s, that's ~70 minutes total, but the agent throttles to avoid saturating the uplink.
-6. **Validation**: Cross-check counts. `patientspace migrate --validate` produces a report: "SmartCare says 51,234 patients; PatientSpace has 51,234 patients; 0 missing; 12 duplicates resolved via biometric dedup."
+   - Extensions `smartcare-source-id` and `migrated-from-smartcare` record provenance.
+5. **Push to hub**: The migration produces many genesis versions; the sync agent pushes them in subsequent sync cycles. A typical district hospital with 50,000 patients × 5 years of history = ~2M events = ~4GB on the wire. Over a 3G connection at 1MB/s, that's ~70 minutes total, but the agent throttles to avoid saturating the uplink.
+6. **Validation**: The run report shows per-type source/imported/duplicate/failed/missing counts and returns `Fail` if any record failed or is missing. `patientspace-migrate validate` cross-checks counts after the fact.
 7. **Cutover**: At a chosen go-live moment, Petauke stops entering data into SmartCare and starts entering into PatientSpace. SmartCare is left read-only for one month as a safety net, then decommissioned.
 
 ### 9.3 SmartCare → FHIR mapping
@@ -470,14 +472,14 @@ The trickiest mappings:
 |---|---|---|
 | Patient Smartcard No. | `Patient.identifier[system=smartcard].value` | Primary identifier in PatientSpace crosswalk |
 | Patient NRC | `Patient.identifier[system=nrc-zm].value` | Secondary, used for dedup |
-| Patient fingerprint template | `Patient.extension:biometric-template` (Base64) | Encrypted at field level; never leaves facility |
+| Patient fingerprint template | `Patient.extension:biometric-template` (Base64) | Not imported in v0.1; biometric data stays in SmartCare |
 | Encounter visit date | `Encounter.period.start` | |
 | Diagnosis (ICD-10) | `Encounter.diagnosis.condition` (Reference to Condition) | SmartCare stores text; we map via ICD-10 lookup |
 | ART regimen | `MedicationRequest.medicationCodeableConcept` | Uses WHO ATC codes |
 | Lab result (CD4, viral load) | `Observation.code` (LOINC) + `Observation.value[x]` | SmartCare DISA integration provides LOINC already |
 | PMTCT visit | `Encounter.serviceType` = `pmtct` | |
 
-Mappings live in `crates/smartcare-adapter/mapping.toml`, auditable and version-controlled.
+Mappings live in `crates/smartcare-adapter/src/fhir_adapter.rs` for v0.1. An external, auditable `mapping.toml` is planned once the DB/CSV adapters land.
 
 ### 9.4 Rollback safety
 If PatientSpace has a critical bug in the first month, Petauke can fall back to SmartCare (read-only mode was preserved). The protocol's append-only log means PatientSpace can re-export its records back to SmartCare's CSV/XML format via a `patientspace export --to smartcare-csv` command — same adapter, in reverse. We are never locked in.

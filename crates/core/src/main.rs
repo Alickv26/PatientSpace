@@ -22,6 +22,7 @@ use tracing_subscriber::EnvFilter;
 use patientspace_core::bootstrap;
 use patientspace_core::config;
 use patientspace_core::http::{self, AppState};
+use patientspace_core::import::{self, ImportJobs};
 use patientspace_shared::FacilityId;
 use patientspace_sync::{EventLog, SyncAgent};
 
@@ -69,6 +70,26 @@ async fn main() -> anyhow::Result<()> {
             .context("load recipients")?,
     );
 
+    // SmartCare import job store. Jobs share the facility database so an
+    // in-flight import is never silently lost; any job left running by a
+    // previous process is marked failed on boot.
+    let import_base_url = cfg
+        .self_base_url()
+        .unwrap_or_else(|| "http://127.0.0.1:8080".to_string());
+    let import_jobs = ImportJobs::new(log.pool().clone())
+        .await
+        .context("initialise import job store")?;
+    match import_jobs.mark_interrupted().await {
+        Ok(n) if n > 0 => {
+            tracing::warn!(
+                count = n,
+                "marked interrupted SmartCare import job(s) as failed"
+            )
+        }
+        Ok(_) => {}
+        Err(e) => tracing::warn!(error = %e, "could not mark interrupted import jobs"),
+    }
+
     let shutdown = CancellationToken::new();
     let (sync_status, sync_handle) = if cfg.sync_enabled {
         let hub_url = reqwest::Url::parse(&cfg.hub_url)
@@ -97,12 +118,26 @@ async fn main() -> anyhow::Result<()> {
         hub_url: Some(cfg.hub_url.clone()),
         sync_enabled: cfg.sync_enabled,
         sync_status,
+        admin_token: cfg.admin_token.clone(),
+        import_jobs: Some(import_jobs.clone()),
+        import_base_url: import_base_url.clone(),
+        import_allow_unauthenticated: cfg.bind_is_loopback(),
     };
 
     let app = Router::new()
         .route("/health", get(http::health))
         .route("/api/sync/status", get(http::sync_status))
         .route("/api/facility", get(http::facility_identity))
+        .route(
+            "/api/import/smartcare/dry-run",
+            axum::routing::post(import::dry_run_handler),
+        )
+        .route(
+            "/api/import/smartcare/run",
+            axum::routing::post(import::start_run),
+        )
+        .route("/api/import/jobs", get(import::list_jobs))
+        .route("/api/import/jobs/{id}", get(import::get_job))
         .route(
             "/fhir/Patient",
             get(http::list_patients).post(http::create_patient),
@@ -113,10 +148,7 @@ async fn main() -> anyhow::Result<()> {
             "/fhir/{resource_type}",
             get(http::list_resources).post(http::create_resource),
         )
-        .route(
-            "/fhir/{resource_type}/{id}",
-            get(http::get_resource),
-        )
+        .route("/fhir/{resource_type}/{id}", get(http::get_resource))
         .with_state(state);
 
     let addr: SocketAddr = cfg.bind.parse()?;

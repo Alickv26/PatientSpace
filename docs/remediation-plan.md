@@ -43,13 +43,12 @@ Every claim below was checked against the current tree (not the docs). Where `do
 |---|---|---|
 | P1-T03/T04 | Sync agent done | Code exists, not wired into `core` |
 | P1-T05/T06 | Hub + two-instance sync works | Hub binary cannot accept pushes (empty registry) |
-| P1-T14 | Mock HIE seeds 100 patients, 500 encounters, 1000 observations | Only Patients |
-| P1-T15 | Trait has `iter_encounters`, `iter_observations` | Trait only has `iter_patients` |
-| P1-T16 | CLI ingests every SmartCare resource | Only Patients |
-| P1-T17 | Validation detects duplicates/missing | Always returns `Pass` |
 | P1-T22–T25 | Encounter screens | Explicit stubs, no persistence |
 | P0-T06 | CI workflow | File absent |
 | P1-T09 | `docs/data-model.md` written | File absent |
+
+The SmartCare claims (P1-T14–T17: mock HIE resources, adapter coverage, CLI
+resource types, validation) were made true in the Phase 1 work below.
 
 ---
 
@@ -130,6 +129,8 @@ Every claim below was checked against the current tree (not the docs). Where `do
 
 **Goal:** A clinician/admin can import SmartCare data from the UI or CLI, see a truthful dry-run and validation report, and search/display imported patients correctly.
 **Exit criteria:** From `/import`, dry-run shows N patients/encounters/observations, run imports them, report shows 0 missing and real failure counts, imported patients show Smartcard/NRC in the list.
+
+**Status:** ✅ Implemented (2026-12-11). See `docs/smartcare-migration.md` for commands, API, and validation rules; integration test `crates/core/tests/import_e2e.rs` covers the exit criteria end to end.
 
 ### P1-T1 — Normalize identifiers on import
 
@@ -515,7 +516,7 @@ P6-T1/T2/T3/T4 can run in parallel from day 1.
 |---|---|---|---|
 | D-01 | Keystore encryption vs file permissions for v1 | P0-T1 | **Resolved.** Optional v2 encrypted keystore (Argon2id + AES-256-GCM) via `PATIENTSPACE_KEYSTORE_PASSPHRASE_FILE`; plaintext v1 remains the default with `0600` and a startup warning. v1 files upgrade in place when a passphrase is configured. |
 | D-02 | Hub registry: config file vs DB + CLI vs admin endpoint | P0-T2 | **Resolved.** DB-backed registry + `patientspace-hub register`, with an optional `PATIENTSPACE_HUB_REGISTRY` file layered on top. Running hubs auto-reload every `PATIENTSPACE_HUB_REGISTRY_REFRESH_SECS` (default 10s), so no restart is needed. |
-| D-03 | Import job execution: in-process background task vs worker | P1-T5 | In-process tokio task + persisted job row |
+| D-03 | Import job execution: in-process background task vs worker | P1-T5 | **Resolved.** In-process tokio task with a persisted `import_jobs` row; progress is written at most every 250ms, and jobs interrupted by a restart are marked failed on boot. |
 | D-04 | Chart library | P3-T4 | uPlot (tiny) or Chart.js; avoid ECharts bundle size |
 | D-05 | Frontend serving: adapter-node vs axum static | P6-T2 | axum serving static build for single-binary deployment |
 | D-06 | Auth timing vs network exposure | Phase 4 | Mandatory before non-loopback bind |
@@ -528,5 +529,6 @@ P6-T1/T2/T3/T4 can run in parallel from day 1.
 |---|---|
 | 2026-12-10 | Initial remediation plan. Verified baseline against current code; 7 phases, dependency graph, acceptance criteria, risks. |
 | 2026-12-10 | Phase 0 implemented: persistent keystore (`crates/sync/src/keys.rs`, `crates/core/src/bootstrap.rs`, `config.rs`); DB-backed hub registry + `patientspace-hub register` + `PATIENTSPACE_HUB_REGISTRY` (`crates/sync/src/log.rs`, `crates/hub/src/main.rs`, migration `20261210000001_facility_registry.sql`); `SyncAgent` started by `core`; `GET /api/sync/status` + `GET /api/facility` + frontend badge; tests `crates/core/tests/persistence.rs`, `crates/core/tests/sync_e2e.rs`, `crates/hub/tests/persistent_registry.rs`. Compose/README/env updated. |
+| 2026-12-11 | Phase 1 implemented: centralized SID constants + SmartCare identifier normalization (`crates/fhir/src/patient.rs`, `fhir_adapter.rs`); adapter pagination for Patient/Encounter/Observation; mock HIE generates linked resources (100/500/1000 defaults, configurable); reusable `pipeline.rs` with dry-run, dedupe on Smartcard/NRC + source id, and idempotent re-runs; truthful `ValidationReport` (`Fail` on failures/missing, `Warn` on duplicates); admin-guarded import API with persisted `import_jobs` (`crates/core/src/import.rs`); `/import` UI + typed client; `docs/smartcare-migration.md`; integration test `crates/core/tests/import_e2e.rs`. |
 | 2026-12-11 | Phase 0 follow-up: runtime images now install `curl` so Compose healthchecks pass; `vite.config.ts` proxies `/api` and honours `VITE_PROXY_TARGET`; home KPIs report real pending-sync and hub state; core logs/replacement guard documented in `docs/sync-protocol.md` §5.7; real-binary restart and `hub register` smoke-tested. |
 | 2026-12-11 | Phase 0 polish: hub registry now hot-reloads from SQLite/file (`PATIENTSPACE_HUB_REGISTRY_REFRESH_SECS`, default 10s) so registration needs no restart; optional encrypted keystore at rest (Argon2id + AES-256-GCM, v2 format, v1 backward compatible and auto-upgraded when a passphrase is set). Also fixed push truthfulness: the push watermark no longer advances past hub-rejected envelopes, so `pending_push` cannot drop to zero while data is unsynced. Tests: late-registration hot reload, encrypted keystore round-trips/rejection, passphrase upgrade, and reject-then-retry watermark. |

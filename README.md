@@ -105,7 +105,26 @@ cd frontend
 bun install
 bun run dev
 ```
-Open: http://localhost:5173 (Vite proxies `/fhir`, `/health`, `/psep` to the core on 8080).
+Open: http://localhost:5173 (Vite proxies `/fhir`, `/health`, `/api`, `/psep` to the core on 8080).
+
+### Import from SmartCare
+Once the core and frontend are running, open **Import** (`/import`) and point it
+at a SmartCare Pro FHIR R4 endpoint (or the bundled mock HIE):
+
+```bash
+cargo run -p patientspace-smartcare-adapter --bin patientspace-migrate -- \
+  mock-server --bind 127.0.0.1:9090
+# then use http://127.0.0.1:9090/fhir in the UI
+```
+
+The page offers a dry run (counts only) and a full import with live progress and
+a truthful Pass/Warn/Fail report. Re-running is idempotent. The same pipeline is
+available from the CLI and over HTTP; see
+[`docs/smartcare-migration.md`](./docs/smartcare-migration.md) for commands,
+the API, and validation rules.
+
+If the core is exposed beyond loopback, set `PATIENTSPACE_ADMIN_TOKEN`; import
+endpoints require it and are otherwise disabled on non-loopback binds.
 
 ### Run Rust unit tests
 ```bash
@@ -117,7 +136,8 @@ cargo test --workspace
 - [`research-smartcare.md`](./research-smartcare.md) — what SmartCare is, how it's used, its limitations, and the landscape of open + closed source alternatives.
 - [`direction.md`](./direction.md) — the 10 locked-in product & architecture decisions, including the Svelte-vs-React rationale.
 - [`docs/sync-protocol.md`](./docs/sync-protocol.md) — PSEP v0.1 sync protocol: envelopes, vector clocks, sealed-box encryption, conflict resolution, HTTPS + sneakernet transports, and SmartCare migration.
-- [`docs/implementation-plan.md`](./docs/implementation-plan.md) — the canonical task list. Agents pick up ⏳ tasks from here and update status as work progresses. Phase 0 is complete; Phase 1 is in progress.
+- [`docs/smartcare-migration.md`](./docs/smartcare-migration.md) — SmartCare FHIR import: CLI, `/import` UI, HTTP API, identifier normalization, idempotency, and validation semantics.
+- [`docs/implementation-plan.md`](./docs/implementation-plan.md) — the canonical task list. Agents pick up ⏳ tasks from here and update status as work progresses. Phases 0 and 1 are complete.
 - [`docs/remediation-plan.md`](./docs/remediation-plan.md) — verified gap audit and phased remediation plan (data integrity, import, scoping, dashboards, auth, offline, infra).
 
 ## License

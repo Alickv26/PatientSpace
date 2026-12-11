@@ -71,6 +71,7 @@
   const navItems = [
     { href: '/', label: 'Home', icon: '🏠' },
     { href: '/patients', label: 'Patients', icon: '👥' },
+    { href: '/import', label: 'Import', icon: '⬇️' },
     { href: '/encounters', label: 'Encounters', icon: '📋' },
     { href: '/encounters/triage', label: 'Triage', icon: '🩺' },
     { href: '/encounters/consultation', label: 'Consultation', icon: '💊' },

@@ -74,6 +74,9 @@ services:
       # PATIENTSPACE_KEYSTORE_PASSPHRASE_FILE: "/run/secrets/keystore-passphrase"
       PATIENTSPACE_HUB_URL: "http://hub:8081"
       PATIENTSPACE_SYNC_ENABLED: "true"
+      # This container binds 0.0.0.0, so the SmartCare import API requires a
+      # token. Set it in the host environment before using /import.
+      # PATIENTSPACE_ADMIN_TOKEN: "${PATIENTSPACE_ADMIN_TOKEN}"
       RUST_LOG: "info,patientspace=debug"
     depends_on:
       hub:

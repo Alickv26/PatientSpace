@@ -57,6 +57,14 @@ pub struct EventLog {
 }
 
 impl EventLog {
+    /// Borrow the underlying SQLite pool.
+    ///
+    /// Used by `core` for auxiliary tables that share the facility database
+    /// (e.g. `import_jobs`) without duplicating the connection configuration.
+    pub fn pool(&self) -> &SqlitePool {
+        &self.pool
+    }
+
     /// Open an event log at the given SQLite URL.
     ///
     /// Example URLs:

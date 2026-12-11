@@ -8,7 +8,31 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::types::{AdministrativeGender, Address, ContactPoint, Extension, HumanName, Identifier};
+use crate::types::{Address, AdministrativeGender, ContactPoint, Extension, HumanName, Identifier};
+
+/// Canonical PatientSpace identifier system for the Smartcard number.
+///
+/// This is the single Rust source of truth. The frontend mirrors these values
+/// in `frontend/src/lib/api/patient.ts`; keep them in sync.
+pub const SMARTCARD_SYSTEM: &str = "http://patientspace.org/sid/smartcard";
+
+/// Canonical PatientSpace identifier system for the Zambian NRC.
+pub const NRC_SYSTEM: &str = "http://patientspace.org/sid/nrc-zm";
+
+/// SmartCare's original Smartcard identifier system (mapped on import).
+pub const SMARTCARE_SMARTCARD_SYSTEM: &str = "http://smartcare.org/sid/smartcard";
+
+/// SmartCare's original NRC identifier system (mapped on import).
+pub const SMARTCARE_NRC_SYSTEM: &str = "http://smartcare.org/sid/nrc-zm";
+
+/// Provenance extension marking a resource imported from SmartCare and
+/// carrying the original source record id.
+pub const SMARTCARE_SOURCE_ID_EXTENSION: &str =
+    "http://patientspace.org/fhir/StructureDefinition/smartcare-source-id";
+
+/// Provenance extension marking a resource as migrated from SmartCare.
+pub const MIGRATED_FROM_SMARTCARE_EXTENSION: &str =
+    "http://patientspace.org/fhir/StructureDefinition/migrated-from-smartcare";
 
 /// FHIR R5 Patient.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,12 +105,12 @@ impl Patient {
 
     /// Convenience: get the Smartcard number (PatientSpace system URL).
     pub fn smartcard_no(&self) -> Option<&str> {
-        self.identifier_for_system("http://patientspace.org/sid/smartcard")
+        self.identifier_for_system(SMARTCARD_SYSTEM)
     }
 
     /// Convenience: get the Zambian NRC.
     pub fn nrc(&self) -> Option<&str> {
-        self.identifier_for_system("http://patientspace.org/sid/nrc-zm")
+        self.identifier_for_system(NRC_SYSTEM)
     }
 }
 
@@ -98,7 +122,7 @@ mod tests {
     fn patient_serializes_to_fhir_json() {
         let mut p = Patient::new("U-0190abcd-1234-7abc-8def-000000000001");
         p.identifier.push(Identifier {
-            system: Some("http://patientspace.org/sid/smartcard".to_string()),
+            system: Some(SMARTCARD_SYSTEM.to_string()),
             value: "SC-12345678".to_string(),
             use_: None,
         });
@@ -125,12 +149,12 @@ mod tests {
     fn patient_smartcard_lookup_works() {
         let mut p = Patient::new("U-test");
         p.identifier.push(Identifier {
-            system: Some("http://patientspace.org/sid/nrc-zm".to_string()),
+            system: Some(NRC_SYSTEM.to_string()),
             value: "123456/78/1".to_string(),
             use_: None,
         });
         p.identifier.push(Identifier {
-            system: Some("http://patientspace.org/sid/smartcard".to_string()),
+            system: Some(SMARTCARD_SYSTEM.to_string()),
             value: "SC-99".to_string(),
             use_: None,
         });

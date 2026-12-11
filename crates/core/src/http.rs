@@ -20,6 +20,7 @@ use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json};
+use patientspace_fhir::patient::SMARTCARE_SOURCE_ID_EXTENSION;
 use patientspace_shared::{ClinicianId, FacilityId, ResourceId, ResourceKind, VersionId};
 use patientspace_sync::{
     detect_conflicts, Envelope, EnvelopeBuilder, EventLog, FacilityKeypair, FacilityPublicKeys,
@@ -48,6 +49,14 @@ pub struct AppState {
     pub sync_enabled: bool,
     /// Live sync status, if the agent was started.
     pub sync_status: Option<Arc<SyncStatus>>,
+    /// Optional admin bearer token guarding the import API.
+    pub admin_token: Option<String>,
+    /// Persisted import jobs, if the import API is enabled.
+    pub import_jobs: Option<crate::import::ImportJobs>,
+    /// Base URL the import pipeline uses to write back into this facility.
+    pub import_base_url: String,
+    /// Whether unauthenticated imports are allowed (loopback bind only).
+    pub import_allow_unauthenticated: bool,
 }
 
 /// Query parameters accepted by `GET /fhir/Patient`.
@@ -63,6 +72,9 @@ pub struct PatientQuery {
     /// identifier regardless of system) or `system|value` (matches the
     /// given system URL exactly).
     pub identifier: Option<String>,
+    /// Optional provenance filter: matches the `smartcare-source-id`
+    /// extension. Used by the import pipeline to make re-runs idempotent.
+    pub source_id: Option<String>,
 }
 
 // -----------------------------------------------------------------
@@ -325,6 +337,11 @@ pub async fn list_patients(
                 continue;
             }
         }
+        if let Some(source_id) = q.source_id.as_deref() {
+            if !resource_matches_source_id(&patient, source_id) {
+                continue;
+            }
+        }
         matches.push(patient);
     }
 
@@ -399,6 +416,19 @@ fn patient_matches_identifier(patient: &Value, filter: &str) -> bool {
                 .is_some_and(|s| s == sys),
         }
     })
+}
+
+/// Match a resource's `smartcare-source-id` provenance extension.
+fn resource_matches_source_id(resource: &Value, filter: &str) -> bool {
+    resource
+        .get("extension")
+        .and_then(Value::as_array)
+        .is_some_and(|extensions| {
+            extensions.iter().any(|ext| {
+                ext.get("url").and_then(Value::as_str) == Some(SMARTCARE_SOURCE_ID_EXTENSION)
+                    && ext.get("valueString").and_then(Value::as_str) == Some(filter)
+            })
+        })
 }
 
 /// Compute the next vector clock for a locally authored version.
@@ -533,6 +563,16 @@ pub async fn list_resources(
     for env in &latest {
         if let Ok(plaintext) = env.open(&state.facility_id, state.keypair.as_ref()) {
             if let Ok(resource) = serde_json::from_slice::<Value>(&plaintext) {
+                if let Some(filter) = q.identifier.as_deref() {
+                    if !patient_matches_identifier(&resource, filter) {
+                        continue;
+                    }
+                }
+                if let Some(source_id) = q.source_id.as_deref() {
+                    if !resource_matches_source_id(&resource, source_id) {
+                        continue;
+                    }
+                }
                 matches.push(resource);
             }
         }

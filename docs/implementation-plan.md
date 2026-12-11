@@ -96,10 +96,10 @@ All Phase 0 work is committed to `main`. No further work in this phase.
 
 | ID | Task | Status | Owner | Deps | Effort | Acceptance criteria |
 |---|---|---|---|---|---|---|
-| P1-T14 | Mock SmartCare HIE server | ✅ | Alickv26 | — | 2d | `crates/smartcare-adapter/mock-server/` (separate binary). Serves synthetic FHIR R4 Patient/Encounter/Observation resources at `http://127.0.0.1:9090/fhir`. Seed with 100 patients, 500 encounters, 1000 observations. |
-| P1-T15 | `SmartCareIngestAdapter` fleshed out | ✅ | Alickv26 | P1-T14 | 2d | Trait extended with `iter_encounters`, `iter_observations`. Concrete `SmartCareFhirAdapter` that reads from the mock server. |
-| P1-T16 | `patientspace migrate` CLI | ✅ | Alickv26 | P1-T15, P1-T10 | 4d | `patientspace migrate --source fhir --config smartcare.yml --dry-run` produces a count report. Without `--dry-run`, ingests every SmartCare resource as a genesis version (vector_clock `{F-XXXX: 1}`, parent_version_ids `[]`, kind `clinical`, with a `provenance: migrated-from-smartcare` extension). |
-| P1-T17 | Migration validation report | ✅ | Alickv26 | P1-T16 | 2d | `patientspace migrate --validate` cross-checks counts (SmartCare says N patients, PatientSpace has N patients). Detects duplicates via Smartcard + NRC + biometric dedup. Outputs JSON report. |
+| P1-T14 | Mock SmartCare HIE server | ✅ | Alickv26 | — | 2d | `crates/smartcare-adapter/src/mock_server.rs`, served by `patientspace-migrate mock-server --bind 127.0.0.1:9090`. Serves synthetic FHIR R4 Patient/Encounter/Observation resources at `http://127.0.0.1:9090/fhir` with linked references. Defaults: 100 patients, 500 encounters, 1000 observations; configurable with `--patients/--encounters/--observations`. |
+| P1-T15 | `SmartCareIngestAdapter` fleshed out | ✅ | Alickv26 | P1-T14 | 2d | Trait has `iter_patients`, `iter_encounters`, `iter_observations`. `SmartCareFhirAdapter` paginates with `_count`/`_offset`, normalizes Smartcard/NRC systems, and records `smartcare-source-id` + `migrated-from-smartcare` provenance. |
+| P1-T16 | `patientspace-migrate` CLI | ✅ | Alickv26 | P1-T15, P1-T10 | 4d | `patientspace-migrate run --source-url <hie>/fhir --target-url <core> [--dry-run]`. Without `--dry-run`, imports Patient/Encounter/Observation through the target's normal FHIR/PSEP write path (genesis versions). Patients dedupe on Smartcard then NRC; other resources dedupe on the preserved source id, so re-runs are idempotent. |
+| P1-T17 | Migration validation report | ✅ | Alickv26 | P1-T16 | 2d | Per-type `source_count`, `imported_count`, `duplicate_count`, `failed_count`, `missing`; `Fail` on any failure or missing record, `Warn` only for resolved duplicates. Same report from CLI, HTTP job API, and `/import` UI. `patientspace-migrate validate` cross-checks source/target counts. |
 
 ### Epic P1-E4: Petauke minimum clinical workflow (frontend)
 

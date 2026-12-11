@@ -73,6 +73,12 @@ export interface Bundle<T> {
 export const SMARTCARD_SYSTEM = 'http://patientspace.org/sid/smartcard';
 export const NRC_SYSTEM = 'http://patientspace.org/sid/nrc-zm';
 
+// SmartCare's original systems. The import pipeline adds the canonical
+// PatientSpace identifier and keeps the original for provenance, so these
+// are only a fallback for records that have not been normalized yet.
+export const SMARTCARE_SMARTCARD_SYSTEM = 'http://smartcare.org/sid/smartcard';
+export const SMARTCARE_NRC_SYSTEM = 'http://smartcare.org/sid/nrc-zm';
+
 // PatientSpace conflict extension — set by the Rust core when a Patient has
 // two or more concurrent versions in the local event log.
 const CONFLICT_EXTENSION_URL =
@@ -107,11 +113,17 @@ export interface NewPatientInput {
 // -----------------------------------------------------------------
 
 export function smartcardNo(p: Patient): string | undefined {
-  return p.identifier?.find((i) => i.system === SMARTCARD_SYSTEM)?.value;
+  return (
+    p.identifier?.find((i) => i.system === SMARTCARD_SYSTEM)?.value ??
+    p.identifier?.find((i) => i.system === SMARTCARE_SMARTCARD_SYSTEM)?.value
+  );
 }
 
 export function nrc(p: Patient): string | undefined {
-  return p.identifier?.find((i) => i.system === NRC_SYSTEM)?.value;
+  return (
+    p.identifier?.find((i) => i.system === NRC_SYSTEM)?.value ??
+    p.identifier?.find((i) => i.system === SMARTCARE_NRC_SYSTEM)?.value
+  );
 }
 
 export function displayName(p: Patient): string {

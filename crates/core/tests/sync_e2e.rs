@@ -46,6 +46,10 @@ async fn open_state(
         hub_url: None,
         sync_enabled: true,
         sync_status: None,
+        admin_token: None,
+        import_jobs: None,
+        import_base_url: "http://127.0.0.1:0".to_string(),
+        import_allow_unauthenticated: true,
     };
     (state, keypair)
 }

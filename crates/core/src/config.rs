@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use anyhow::{Context, bail};
+use anyhow::{bail, Context};
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize, Clone)]
@@ -17,6 +17,9 @@ pub struct Config {
     pub recipients_path: Option<PathBuf>,
     /// Whether to start the background PSEP sync agent.
     pub sync_enabled: bool,
+    /// Optional admin bearer token guarding the import API. When unset,
+    /// import endpoints are allowed only on a loopback bind.
+    pub admin_token: Option<String>,
 }
 
 impl Config {
@@ -41,6 +44,9 @@ impl Config {
             .map(PathBuf::from);
 
         let sync_enabled = env_bool("PATIENTSPACE_SYNC_ENABLED", true);
+        let admin_token = std::env::var("PATIENTSPACE_ADMIN_TOKEN")
+            .ok()
+            .filter(|t| !t.trim().is_empty());
 
         Ok(Self {
             facility_id,
@@ -50,7 +56,52 @@ impl Config {
             keystore_path,
             recipients_path,
             sync_enabled,
+            admin_token,
         })
+    }
+
+    /// True when the configured bind address only accepts loopback clients.
+    ///
+    /// Import endpoints are admin-only. Without a token we allow them only on
+    /// a loopback bind so a default dev install works but a network-exposed
+    /// core does not silently gain an unauthenticated write endpoint.
+    pub fn bind_is_loopback(&self) -> bool {
+        let host = self.bind_host();
+        match host.as_str() {
+            "localhost" => true,
+            other => other
+                .parse::<std::net::IpAddr>()
+                .map(|ip| ip.is_loopback())
+                .unwrap_or(false),
+        }
+    }
+
+    /// Base URL the import pipeline should use to call this same core.
+    ///
+    /// Wildcard binds (`0.0.0.0`, `::`) are reached via loopback.
+    pub fn self_base_url(&self) -> Option<String> {
+        let port = self.bind_port()?;
+        let host = match self.bind_host().as_str() {
+            "0.0.0.0" | "::" | "[::]" => "127.0.0.1".to_string(),
+            other => other.to_string(),
+        };
+        Some(format!("http://{host}:{port}"))
+    }
+
+    fn bind_host(&self) -> String {
+        if let Some(rest) = self.bind.strip_prefix('[') {
+            // IPv6: [::1]:8080
+            return rest.split(']').next().unwrap_or(rest).to_string();
+        }
+        self.bind
+            .rsplit_once(':')
+            .map(|(host, _)| host)
+            .unwrap_or(&self.bind)
+            .to_string()
+    }
+
+    fn bind_port(&self) -> Option<u16> {
+        self.bind.rsplit_once(':')?.1.parse().ok()
     }
 }
 
