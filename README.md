@@ -50,15 +50,50 @@ PatientSpace/
 cargo build --workspace
 PATIENTSPACE_FACILITY_ID=F-PETAUKE1 \
 PATIENTSPACE_BIND=127.0.0.1:8080 \
+PATIENTSPACE_HUB_URL=http://127.0.0.1:8081 \
 cargo run -p patientspace-core
 ```
 Check: `curl http://127.0.0.1:8080/health`
 
+On first boot the core writes a facility keystore next to its SQLite database
+(`patientspace.keystore` by default; override with `PATIENTSPACE_KEYSTORE_PATH`).
+**Back this file up.** It holds the private keys used to decrypt everything this
+facility has ever stored or synced. If it is lost, historical records become
+unreadable, and the core will refuse to start against a non-empty database rather
+than silently generating a replacement.
+
 ### Build & run the Rust hub (national binary)
 ```bash
-PATIENTSPACE_HUB_BIND=127.0.0.1:8081 cargo run -p patientspace-hub
+PATIENTSPACE_HUB_BIND=127.0.0.1:8081 \
+PATIENTSPACE_HUB_DATABASE_URL='sqlite:hub.db?mode=rwc' \
+cargo run -p patientspace-hub
 ```
 Check: `curl http://127.0.0.1:8081/psep/v1/ping` → `pong`
+
+### Register the facility with the hub
+The hub only accepts pushes from registered facilities. Read the core's public
+keys and register them:
+
+```bash
+curl -s http://127.0.0.1:8080/api/facility
+# → {"facility_id":"F-PETAUKE1","verifying_key":"...","encryption_key":"..."}
+
+cargo run -p patientspace-hub -- register \
+  --facility-id F-PETAUKE1 \
+  --verifying-key <verifying_key> \
+  --encryption-key <encryption_key>
+```
+
+Registrations are stored in the hub database and survive restarts. The hub loads
+its registry at boot, so **restart the hub after registering** if it is already
+running. You can also point the hub at a JSON file with
+`PATIENTSPACE_HUB_REGISTRY`, using the same format as the `curl` output
+(`[{"facility_id":...,"verifying_key":...,"encryption_key":...}]`).
+
+For two-facility sync, each core must also know the other facility's **public**
+keys so it can seal envelopes to them. Put them in a JSON array and set
+`PATIENTSPACE_RECIPIENTS=/path/to/recipients.json` on each core (same record
+format as above; the local facility's own record is ignored).
 
 ### Build & run the Svelte frontend
 ```bash
@@ -79,6 +114,7 @@ cargo test --workspace
 - [`direction.md`](./direction.md) — the 10 locked-in product & architecture decisions, including the Svelte-vs-React rationale.
 - [`docs/sync-protocol.md`](./docs/sync-protocol.md) — PSEP v0.1 sync protocol: envelopes, vector clocks, sealed-box encryption, conflict resolution, HTTPS + sneakernet transports, and SmartCare migration.
 - [`docs/implementation-plan.md`](./docs/implementation-plan.md) — the canonical task list. Agents pick up ⏳ tasks from here and update status as work progresses. Phase 0 is complete; Phase 1 is in progress.
+- [`docs/remediation-plan.md`](./docs/remediation-plan.md) — verified gap audit and phased remediation plan (data integrity, import, scoping, dashboards, auth, offline, infra).
 
 ## License
 

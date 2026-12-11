@@ -1,6 +1,7 @@
 <script lang="ts">
   import '../app.css';
   import { onMount } from 'svelte';
+  import { getSyncStatus } from '$lib/api/sync';
 
   let { children } = $props();
 
@@ -8,6 +9,7 @@
   let theme = $state<'light' | 'dark'>('light');
   let online = $state(true);
   let pendingCount = $state(0);
+  let recordCount = $state(0);
 
   // Current path for active nav highlighting
   let currentPath = $state('/');
@@ -29,15 +31,10 @@
 
   async function checkOnline() {
     try {
-      const resp = await fetch('/health');
-      if (resp.ok) {
-        online = true;
-        const health = await resp.json();
-        // pending = total envelopes - synced count (simplified: just show count)
-        pendingCount = health.envelope_count ?? 0;
-      } else {
-        online = false;
-      }
+      const status = await getSyncStatus();
+      online = true;
+      pendingCount = status.pending_push ?? 0;
+      recordCount = status.total_envelopes ?? 0;
     } catch {
       online = false;
     }
@@ -141,7 +138,7 @@
     </nav>
     <div class="drawer-footer">
       {#if online}
-        🟢 Online · {pendingCount} records
+        🟢 Online · {recordCount} records{#if pendingCount > 0} · {pendingCount} pending{/if}
       {:else}
         🔴 Offline
       {/if}

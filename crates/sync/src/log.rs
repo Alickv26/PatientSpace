@@ -19,9 +19,12 @@ use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
 use sqlx::Row;
 use uuid::Uuid;
 
+use ed25519_dalek::VerifyingKey;
 use patientspace_shared::{FacilityId, ResourceId, VersionId};
+use x25519_dalek::PublicKey as X25519PublicKey;
 
 use crate::envelope::Envelope;
+use crate::keys::FacilityPublicKeys;
 use crate::vector_clock::VectorClock;
 
 /// Errors that can arise from the log layer.
@@ -480,11 +483,119 @@ impl EventLog {
         .await?;
         Ok(())
     }
+
+    // -----------------------------------------------------------------
+    // Facility registry
+    // -----------------------------------------------------------------
+
+    /// Register (or update) a facility's public keys.
+    ///
+    /// The hub uses this to verify envelope signatures on push. Persisted in
+    /// SQLite so the registry survives a restart.
+    pub async fn register_facility(
+        &self,
+        facility_id: &FacilityId,
+        keys: &FacilityPublicKeys,
+    ) -> LogResult<()> {
+        sqlx::query(
+            r#"INSERT INTO facilities
+                   (facility_id, verifying_key, encryption_key, registered_at_unix_ms)
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT (facility_id) DO UPDATE SET
+                   verifying_key = excluded.verifying_key,
+                   encryption_key = excluded.encryption_key,
+                   registered_at_unix_ms = excluded.registered_at_unix_ms"#,
+        )
+        .bind(facility_id.as_str())
+        .bind(keys.verifying.to_bytes().to_vec())
+        .bind(keys.encryption.to_bytes().to_vec())
+        .bind(now_unix_ms() as i64)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Look up a facility's public keys. Returns `None` if unregistered.
+    pub async fn get_facility_keys(
+        &self,
+        facility_id: &str,
+    ) -> LogResult<Option<FacilityPublicKeys>> {
+        let row = sqlx::query(
+            r#"SELECT verifying_key, encryption_key FROM facilities WHERE facility_id = ?"#,
+        )
+        .bind(facility_id)
+        .fetch_optional(&self.pool)
+        .await?;
+
+        match row {
+            Some(row) => Ok(Some(decode_facility_keys(&row)?)),
+            None => Ok(None),
+        }
+    }
+
+    /// List every registered facility and its public keys.
+    pub async fn list_facility_keys(&self) -> LogResult<Vec<(String, FacilityPublicKeys)>> {
+        let rows = sqlx::query(
+            r#"SELECT facility_id, verifying_key, encryption_key
+               FROM facilities
+               ORDER BY facility_id"#,
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        let mut out = Vec::with_capacity(rows.len());
+        for row in rows {
+            let facility_id: String = row.try_get("facility_id")?;
+            out.push((facility_id, decode_facility_keys(&row)?));
+        }
+        Ok(out)
+    }
+
+    /// Count locally authored envelopes ingested after the given watermark.
+    ///
+    /// Used by `/api/sync/status` to report how many records are still waiting
+    /// to be pushed to the hub.
+    pub async fn count_pending_push(
+        &self,
+        facility_id: &FacilityId,
+        since_ingested_unix_ms: u64,
+    ) -> LogResult<u64> {
+        let row = sqlx::query(
+            r#"SELECT COUNT(*) AS n FROM envelopes
+               WHERE facility_id = ? AND ingested_at_unix_ms > ?"#,
+        )
+        .bind(facility_id.as_str())
+        .bind(since_ingested_unix_ms.min(i64::MAX as u64) as i64)
+        .fetch_one(&self.pool)
+        .await?;
+        let n: i64 = row.try_get("n")?;
+        Ok(n as u64)
+    }
 }
 
 // -----------------------------------------------------------------
 // Helpers
 // -----------------------------------------------------------------
+
+fn decode_facility_keys(row: &sqlx::sqlite::SqliteRow) -> LogResult<FacilityPublicKeys> {
+    let verifying: Vec<u8> = row.try_get("verifying_key")?;
+    let encryption: Vec<u8> = row.try_get("encryption_key")?;
+
+    let verifying: [u8; 32] = verifying.as_slice().try_into().map_err(|_| {
+        LogError::Invalid("facility verifying_key is not 32 bytes".to_string())
+    })?;
+    let encryption: [u8; 32] = encryption.as_slice().try_into().map_err(|_| {
+        LogError::Invalid("facility encryption_key is not 32 bytes".to_string())
+    })?;
+
+    let verifying = VerifyingKey::from_bytes(&verifying)
+        .map_err(|e| LogError::Invalid(format!("invalid facility verifying_key: {e}")))?;
+
+    Ok(FacilityPublicKeys {
+        verifying,
+        encryption: X25519PublicKey::from(encryption),
+    })
+}
 
 fn decode_rows(rows: Vec<sqlx::sqlite::SqliteRow>) -> LogResult<Vec<Envelope>> {
     let mut out = Vec::with_capacity(rows.len());
@@ -726,7 +837,7 @@ mod tests {
                     kind: ResourceKind::Clinical,
                     plaintext,
                 };
-                let env = builder.seal(kp, &[(&fid, &author_pub)]).unwrap();
+                let env = builder.seal(kp, &[(fid, &author_pub)]).unwrap();
                 log.ingest(&env).await.unwrap();
             }
         }
@@ -887,5 +998,61 @@ mod tests {
         let log = EventLog::open_in_memory().await.unwrap();
         let err = log.get(&VersionId::new()).await.unwrap_err();
         assert!(matches!(err, LogError::NotFound(_)));
+    }
+
+    #[tokio::test]
+    async fn facility_registry_round_trips() {
+        let log = EventLog::open_in_memory().await.unwrap();
+        let kp = FacilityKeypair::generate();
+        let keys = kp.public_keys();
+        let fid = FacilityId::new("F-REGISTER");
+
+        assert!(log.get_facility_keys(fid.as_str()).await.unwrap().is_none());
+
+        log.register_facility(&fid, &keys).await.unwrap();
+        let got = log
+            .get_facility_keys(fid.as_str())
+            .await
+            .unwrap()
+            .expect("registered");
+        assert_eq!(got, keys);
+
+        let all = log.list_facility_keys().await.unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].0, "F-REGISTER");
+        assert_eq!(all[0].1, keys);
+    }
+
+    #[tokio::test]
+    async fn count_pending_push_respects_watermark() {
+        let log = EventLog::open_in_memory().await.unwrap();
+        let kp = FacilityKeypair::generate();
+        let fid = FacilityId::new("F-PENDING");
+        let other = FacilityId::new("F-OTHER");
+
+        for i in 0..3 {
+            let env = make_envelope(
+                &kp,
+                &fid,
+                &ResourceId::new(),
+                &VersionId::new(),
+                VectorClock::from_facility(&fid, i + 1),
+                vec![],
+            );
+            log.ingest(&env).await.unwrap();
+        }
+        // Envelopes authored by another facility must not count as pending.
+        let env = make_envelope(
+            &kp,
+            &other,
+            &ResourceId::new(),
+            &VersionId::new(),
+            VectorClock::from_facility(&other, 1),
+            vec![],
+        );
+        log.ingest(&env).await.unwrap();
+
+        assert_eq!(log.count_pending_push(&fid, 0).await.unwrap(), 3);
+        assert_eq!(log.count_pending_push(&fid, u64::MAX).await.unwrap(), 0);
     }
 }

@@ -1,23 +1,29 @@
 //! patientspace-core — the facility binary.
 //!
 //! Runs on a NUC at the facility (e.g., Petauke District Hospital). Exposes
-//! a localhost HTTP API for the Svelte frontend, serves FHIR REST endpoints,
-//! runs the PSEP sync agent in the background, embeds DuckDB for analytics.
+//! a localhost HTTP API for the Svelte frontend and serves FHIR REST
+//! endpoints. Runs the PSEP sync agent in the background when enabled.
+//! (DuckDB-backed analytics are planned but not wired yet.)
 //!
-//! v0.1: boots an axum server with `/health`, `POST /fhir/Patient`,
-//! `GET /fhir/Patient`, and `GET /fhir/Patient/{id}` wired up to a real
-//! PSEP-backed [`patientspace_core::http::AppState`].
+//! v0.1: boots an axum server with `/health`, `/api/sync/status`,
+//! `/api/facility`, the FHIR Patient endpoints, and generic
+//! `/fhir/{resource_type}` routes wired up to a real PSEP-backed
+//! [`patientspace_core::http::AppState`]. Starts the sync agent when
+//! `PATIENTSPACE_SYNC_ENABLED=true` (the default).
 
 use std::sync::Arc;
 
+use anyhow::Context;
 use axum::{routing::get, Router};
 use std::net::SocketAddr;
+use tokio_util::sync::CancellationToken;
 use tracing_subscriber::EnvFilter;
 
+use patientspace_core::bootstrap;
 use patientspace_core::config;
-use patientspace_core::http::AppState;
+use patientspace_core::http::{self, AppState};
 use patientspace_shared::FacilityId;
-use patientspace_sync::{EventLog, FacilityKeypair};
+use patientspace_sync::{EventLog, SyncAgent};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -32,45 +38,123 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!(
         facility_id = %cfg.facility_id,
         bind = %cfg.bind,
+        keystore = %cfg.keystore_path.display(),
         "patientspace-core starting"
     );
 
     // Open the local PSEP event log. For sqlite::memory: this is per-process;
     // production deploys should set PATIENTSPACE_DATABASE_URL to a file path.
     let log = EventLog::open(&cfg.database_url).await?;
-    let keypair = Arc::new(FacilityKeypair::generate());
     let facility_id = FacilityId::new(cfg.facility_id.clone());
+
+    // Load the persistent facility keypair. This must happen before serving
+    // requests: a fresh key would make existing records unreadable.
+    let keypair = Arc::new(
+        bootstrap::load_or_create_keypair(&cfg.keystore_path, &log)
+            .await
+            .context("load facility keystore")?,
+    );
+
+    // Peer public keys are included as recipients on every locally authored
+    // envelope so those peers can decrypt records after a sync.
+    let recipients = Arc::new(
+        bootstrap::load_recipients(cfg.recipients_path.as_deref(), &facility_id)
+            .context("load recipients")?,
+    );
+
+    let shutdown = CancellationToken::new();
+    let (sync_status, sync_handle) = if cfg.sync_enabled {
+        let hub_url = reqwest::Url::parse(&cfg.hub_url)
+            .with_context(|| format!("invalid PATIENTSPACE_HUB_URL: {}", cfg.hub_url))?;
+        let agent = SyncAgent::new(hub_url, facility_id.clone(), keypair.clone(), log.clone());
+        let status = agent.status();
+        let token = shutdown.clone();
+        let handle = tokio::spawn(async move {
+            agent.run_forever(token).await;
+        });
+        tracing::info!(
+            hub_url = %cfg.hub_url,
+            "PSEP sync agent started"
+        );
+        (Some(status), Some(handle))
+    } else {
+        tracing::info!("PSEP sync agent disabled (PATIENTSPACE_SYNC_ENABLED=false)");
+        (None, None)
+    };
 
     let state = AppState {
         facility_id,
         keypair,
         log,
+        recipients,
+        hub_url: Some(cfg.hub_url.clone()),
+        sync_enabled: cfg.sync_enabled,
+        sync_status,
     };
 
     let app = Router::new()
-        .route("/health", get(patientspace_core::http::health))
+        .route("/health", get(http::health))
+        .route("/api/sync/status", get(http::sync_status))
+        .route("/api/facility", get(http::facility_identity))
         .route(
             "/fhir/Patient",
-            get(patientspace_core::http::list_patients)
-                .post(patientspace_core::http::create_patient),
+            get(http::list_patients).post(http::create_patient),
         )
-        .route("/fhir/Patient/{id}", get(patientspace_core::http::get_patient))
+        .route("/fhir/Patient/{id}", get(http::get_patient))
         // Generic FHIR resource routes (Encounter, Observation, MedicationRequest, etc.)
         .route(
             "/fhir/{resource_type}",
-            get(patientspace_core::http::list_resources)
-                .post(patientspace_core::http::create_resource),
+            get(http::list_resources).post(http::create_resource),
         )
         .route(
             "/fhir/{resource_type}/{id}",
-            get(patientspace_core::http::get_resource),
+            get(http::get_resource),
         )
         .with_state(state);
 
     let addr: SocketAddr = cfg.bind.parse()?;
     let listener = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!(%addr, "listening");
-    axum::serve(listener, app).await?;
+
+    tokio::select! {
+        result = axum::serve(listener, app) => {
+            result?;
+        }
+        _ = shutdown_signal() => {
+            tracing::info!("shutdown signal received");
+        }
+    }
+
+    shutdown.cancel();
+    if let Some(handle) = sync_handle {
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), handle).await;
+    }
 
     Ok(())
+}
+
+/// Resolve on Ctrl-C or SIGTERM so containers stop gracefully.
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        use tokio::signal::unix::{signal, SignalKind};
+        match signal(SignalKind::terminate()) {
+            Ok(mut sig) => {
+                sig.recv().await;
+            }
+            Err(_) => std::future::pending::<()>().await,
+        }
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        _ = ctrl_c => {},
+        _ = terminate => {},
+    }
 }

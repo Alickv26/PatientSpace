@@ -2,6 +2,11 @@ import { sveltekit } from '@sveltejs/kit/vite';
 import tailwindcss from '@tailwindcss/vite';
 import { defineConfig } from 'vite';
 
+// Where to forward `/fhir`, `/health`, `/psep`, and `/api` during `vite dev`.
+// Docker Compose sets this to `http://core:8080`; local dev falls back to
+// localhost. Vite reads it at config time (server-side only).
+const proxyTarget = process.env.VITE_PROXY_TARGET ?? 'http://127.0.0.1:8080';
+
 export default defineConfig({
   plugins: [
     tailwindcss(),
@@ -21,10 +26,11 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      // Forward API calls to the local patientspace-core Rust binary.
-      '/fhir': 'http://127.0.0.1:8080',
-      '/health': 'http://127.0.0.1:8080',
-      '/psep': 'http://127.0.0.1:8080',
+      // Forward API calls to the patientspace-core Rust binary.
+      '/fhir': proxyTarget,
+      '/health': proxyTarget,
+      '/psep': proxyTarget,
+      '/api': proxyTarget,
     },
   },
 });

@@ -42,6 +42,16 @@ impl InMemoryFacilityRegistry {
     pub fn register(&mut self, facility_id: impl Into<String>, keys: FacilityPublicKeys) {
         self.facilities.insert(facility_id.into(), keys);
     }
+
+    /// Number of registered facilities.
+    pub fn len(&self) -> usize {
+        self.facilities.len()
+    }
+
+    /// True when no facilities are registered.
+    pub fn is_empty(&self) -> bool {
+        self.facilities.is_empty()
+    }
 }
 
 impl Default for InMemoryFacilityRegistry {

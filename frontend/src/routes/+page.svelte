@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { getSyncStatus, type SyncStatus } from '$lib/api/sync';
 
   let coreHealth = $state<{
     status: string;
@@ -7,7 +8,7 @@
     version: string;
     envelope_count?: number;
   } | null>(null);
-  let pingResult = $state<string>('');
+  let sync = $state<SyncStatus | null>(null);
 
   onMount(async () => {
     try {
@@ -17,10 +18,9 @@
       coreHealth = null;
     }
     try {
-      const p = await fetch('/psep/v1/ping');
-      pingResult = await p.text();
+      sync = await getSyncStatus();
     } catch {
-      pingResult = '(hub unreachable — expected in dev)';
+      sync = null;
     }
   });
 </script>
@@ -43,12 +43,26 @@
   </div>
   <div class="kpi">
     <div class="label">Records</div>
-    <div class="value" style="font-size:14px">{coreHealth?.envelope_count ?? '—'}</div>
+    <div class="value" style="font-size:14px">{sync?.total_envelopes ?? coreHealth?.envelope_count ?? '—'}</div>
+  </div>
+  <div class="kpi">
+    <div class="label">Pending sync</div>
+    <div class="value" style="font-size:14px">{sync?.pending_push ?? '—'}</div>
   </div>
   <div class="kpi">
     <div class="label">Hub</div>
     <div class="value" style="font-size:14px">
-      {pingResult === 'pong' ? '🟢 reachable' : '🔴 offline'}
+      {#if !sync}
+        ⚪ unknown
+      {:else if !sync.enabled}
+        ⚪ disabled
+      {:else if sync.last_error}
+        🔴 offline
+      {:else if sync.running}
+        🟢 reachable
+      {:else}
+        ⚪ not running
+      {/if}
     </div>
   </div>
 </div>

@@ -82,6 +82,7 @@ patientspace-sync = { path = "crates/sync" }
 patientspace-auth = { path = "crates/auth" }
 patientspace-analytics = { path = "crates/analytics" }
 patientspace-smartcare-adapter = { path = "crates/smartcare-adapter" }
+patientspace-hub = { path = "crates/hub" }
 
 [profile.release]
 opt-level = 3

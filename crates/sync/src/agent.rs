@@ -27,7 +27,7 @@
 //! the facility's Ed25519 signature over the request body. The hub verifies
 //! this signature before processing the request.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -44,7 +44,7 @@ use crate::log::{EventLog, LogError};
 use crate::vector_clock::VectorClock;
 
 /// Sync-state key for the last-push watermark (little-endian u64 millis).
-const SYNC_STATE_LAST_PUSH_MS: &str = "last_push_ms";
+pub const SYNC_STATE_LAST_PUSH_MS: &str = "last_push_ms";
 
 /// Default maximum envelopes per push request (§7.5: ~4000 per 8MB body).
 const DEFAULT_MAX_ENVELOPES_PER_PUSH: usize = 4000;
@@ -110,6 +110,72 @@ pub struct SyncStats {
     pub sync_duration_ms: u64,
 }
 
+/// A point-in-time view of the sync agent's health, safe to share with HTTP
+/// handlers. Kept separate from [`SyncStats`] so the agent can be observed
+/// while a cycle is in flight.
+#[derive(Debug, Clone, Default)]
+pub struct SyncStatusSnapshot {
+    /// True while the `run_forever` loop is active.
+    pub running: bool,
+    /// Unix millis of the most recent cycle attempt.
+    pub last_attempt_unix_ms: Option<u64>,
+    /// Unix millis of the most recent successful cycle.
+    pub last_success_unix_ms: Option<u64>,
+    /// Error string from the most recent failed cycle, if any.
+    pub last_error: Option<String>,
+    /// Envelopes pushed in the most recent successful cycle.
+    pub envelopes_pushed: u64,
+    /// Envelopes pulled in the most recent successful cycle.
+    pub envelopes_pulled: u64,
+    /// Envelopes rejected by the hub in the most recent successful cycle.
+    pub envelopes_rejected: u64,
+}
+
+/// Shared, thread-safe sync status. The agent updates it; API handlers read
+/// snapshots from it.
+#[derive(Debug, Default)]
+pub struct SyncStatus {
+    inner: Mutex<SyncStatusSnapshot>,
+}
+
+impl SyncStatus {
+    fn with<R>(&self, f: impl FnOnce(&mut SyncStatusSnapshot) -> R) -> R {
+        // Recover from a poisoned mutex: status is diagnostic, never critical.
+        let mut guard = self
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        f(&mut guard)
+    }
+
+    fn set_running(&self, running: bool) {
+        self.with(|s| s.running = running);
+    }
+
+    fn mark_attempt(&self) {
+        self.with(|s| s.last_attempt_unix_ms = Some(now_unix_ms()));
+    }
+
+    fn mark_success(&self, stats: &SyncStats) {
+        self.with(|s| {
+            s.last_success_unix_ms = Some(now_unix_ms());
+            s.last_error = None;
+            s.envelopes_pushed = stats.envelopes_pushed;
+            s.envelopes_pulled = stats.envelopes_pulled;
+            s.envelopes_rejected = stats.envelopes_rejected;
+        });
+    }
+
+    fn mark_error(&self, error: &str) {
+        self.with(|s| s.last_error = Some(error.to_string()));
+    }
+
+    /// Snapshot the current status.
+    pub fn snapshot(&self) -> SyncStatusSnapshot {
+        self.with(|s| s.clone())
+    }
+}
+
 /// Errors that can arise from the sync agent.
 #[derive(Debug, Error)]
 pub enum AgentError {
@@ -156,6 +222,7 @@ pub struct SyncAgent {
     log: EventLog,
     http: reqwest::Client,
     max_envelopes_per_push: usize,
+    status: Arc<SyncStatus>,
 }
 
 impl SyncAgent {
@@ -179,7 +246,14 @@ impl SyncAgent {
             log,
             http,
             max_envelopes_per_push: DEFAULT_MAX_ENVELOPES_PER_PUSH,
+            status: Arc::new(SyncStatus::default()),
         }
+    }
+
+    /// Shared status handle. Clone this before moving the agent into a task so
+    /// HTTP handlers can report sync health.
+    pub fn status(&self) -> Arc<SyncStatus> {
+        self.status.clone()
     }
 
     /// Test helper: set the max envelopes per push batch.
@@ -445,6 +519,7 @@ impl SyncAgent {
     /// Backoff schedule: 5s → 10s → 30s → 60s → 5min cap. Resets to 5s on
     /// success. Shuts down cleanly when the `shutdown` token is cancelled.
     pub async fn run_forever(self, shutdown: CancellationToken) {
+        self.status.set_running(true);
         let mut backoff = Duration::from_secs(5);
         loop {
             tokio::select! {
@@ -455,6 +530,7 @@ impl SyncAgent {
                 break;
             }
 
+            self.status.mark_attempt();
             match self.run_once().await {
                 Ok(stats) => {
                     tracing::info!(
@@ -463,10 +539,12 @@ impl SyncAgent {
                         duration_ms = stats.sync_duration_ms,
                         "sync cycle completed"
                     );
+                    self.status.mark_success(&stats);
                     backoff = Duration::from_secs(5);
                 }
                 Err(e) => {
                     tracing::warn!(error = %e, backoff_secs = backoff.as_secs(), "sync cycle failed");
+                    self.status.mark_error(&e.to_string());
                     backoff = match backoff.as_secs() {
                         5 => Duration::from_secs(10),
                         10 => Duration::from_secs(30),
@@ -476,6 +554,7 @@ impl SyncAgent {
                 }
             }
         }
+        self.status.set_running(false);
     }
 
     // -----------------------------------------------------------------
@@ -741,7 +820,7 @@ mod tests {
             plaintext,
         };
         let recipients: Vec<(&FacilityId, &crate::keys::FacilityPublicKeys)> =
-            vec![(&fid, &author_pub)];
+            vec![(fid, &author_pub)];
         builder.seal(kp, &recipients).unwrap()
     }
 

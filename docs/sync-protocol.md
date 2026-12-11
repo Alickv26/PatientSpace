@@ -206,6 +206,13 @@ The policy is evaluated locally on the author's machine; the recipient list is e
 - Recipients who lose access to their old private key cannot decrypt events encrypted to the old key. This is by design — we do not support post-hoc re-encryption in v0.1. Facilities must maintain secure backups of their keystore.
 - Hub public keys rotate via a `system/hub-key-rotation` event signed by the foundation's root key (offline, hardware-backed).
 
+### 5.7 Keystore persistence (v0.1 implementation)
+- The facility keypair is written once, on first boot, to `PATIENTSPACE_KEYSTORE_PATH`. When unset it defaults to a sibling of the SQLite database (for example `/data/patientspace.db` → `/data/patientspace.keystore`).
+- The file is JSON v1: `{"version":1,"signing_key":"<base64 ed25519 secret>","encryption_secret":"<base64 x25519 secret>"}`. It is written atomically (temp file + rename) with Unix mode `0600`.
+- If the keystore is missing while the local event log already contains envelopes, `patientspace-core` **refuses to start** instead of generating a new key. This prevents silent, total loss of access to historical records.
+- Public keys (safe to share) are exposed at `GET /api/facility` and can be fed directly to `patientspace-hub register` or a `PATIENTSPACE_HUB_REGISTRY` file.
+- Keystore encryption at rest with an operator passphrase is planned but not yet implemented; until then, protect the file with filesystem permissions and backups (see risk R-07 in `docs/remediation-plan.md`).
+
 ---
 
 ## 6. Conflict detection & merge

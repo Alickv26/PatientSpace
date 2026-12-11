@@ -22,7 +22,8 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json};
 use patientspace_shared::{ClinicianId, FacilityId, ResourceId, ResourceKind, VersionId};
 use patientspace_sync::{
-    detect_conflicts, Envelope, EnvelopeBuilder, EventLog, FacilityKeypair, VectorClock,
+    detect_conflicts, Envelope, EnvelopeBuilder, EventLog, FacilityKeypair, FacilityPublicKeys,
+    FacilityRecord, SyncStatus, VectorClock, SYNC_STATE_LAST_PUSH_MS,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -38,6 +39,15 @@ pub struct AppState {
     pub facility_id: FacilityId,
     pub keypair: Arc<FacilityKeypair>,
     pub log: EventLog,
+    /// Peer facilities whose public keys should be included as envelope
+    /// recipients so they can decrypt records authored here.
+    pub recipients: Arc<Vec<(FacilityId, FacilityPublicKeys)>>,
+    /// Configured hub URL (for status reporting).
+    pub hub_url: Option<String>,
+    /// Whether the sync agent is enabled.
+    pub sync_enabled: bool,
+    /// Live sync status, if the agent was started.
+    pub sync_status: Option<Arc<SyncStatus>>,
 }
 
 /// Query parameters accepted by `GET /fhir/Patient`.
@@ -67,6 +77,61 @@ pub async fn health(State(state): State<AppState>) -> impl IntoResponse {
         "facility_id": state.facility_id.as_str(),
         "version": env!("CARGO_PKG_VERSION"),
         "envelope_count": envelope_count,
+    }))
+}
+
+/// `GET /api/sync/status` — sync agent health + pending-push count.
+///
+/// The frontend uses this to show an accurate badge instead of equating total
+/// records with pending sync.
+pub async fn sync_status(State(state): State<AppState>) -> impl IntoResponse {
+    let total_envelopes = state.log.count().await.unwrap_or(0);
+
+    let watermark = decode_watermark(
+        state
+            .log
+            .get_sync_state(&state.facility_id, SYNC_STATE_LAST_PUSH_MS)
+            .await
+            .ok()
+            .flatten(),
+    );
+    let pending_push = state
+        .log
+        .count_pending_push(&state.facility_id, watermark.unwrap_or(0))
+        .await
+        .unwrap_or(0);
+
+    let snapshot = state.sync_status.as_ref().map(|s| s.snapshot());
+
+    Json(json!({
+        "facility_id": state.facility_id.as_str(),
+        "enabled": state.sync_enabled,
+        "hub_url": state.hub_url,
+        "running": snapshot.as_ref().map(|s| s.running).unwrap_or(false),
+        "total_envelopes": total_envelopes,
+        "pending_push": pending_push,
+        "last_push_watermark_unix_ms": watermark,
+        "last_attempt_unix_ms": snapshot.as_ref().and_then(|s| s.last_attempt_unix_ms),
+        "last_success_unix_ms": snapshot.as_ref().and_then(|s| s.last_success_unix_ms),
+        "last_error": snapshot.as_ref().and_then(|s| s.last_error.clone()),
+        "last_envelopes_pushed": snapshot.as_ref().map(|s| s.envelopes_pushed).unwrap_or(0),
+        "last_envelopes_pulled": snapshot.as_ref().map(|s| s.envelopes_pulled).unwrap_or(0),
+        "last_envelopes_rejected": snapshot.as_ref().map(|s| s.envelopes_rejected).unwrap_or(0),
+    }))
+}
+
+/// `GET /api/facility` — this facility's public keys.
+///
+/// The response is the same shape as one entry in the hub registry /
+/// recipients files, so it can be handed to `patientspace-hub register` or
+/// pasted into a registry JSON array. Only public keys are exposed.
+pub async fn facility_identity(State(state): State<AppState>) -> impl IntoResponse {
+    let keys = state.keypair.public_keys();
+    let record = FacilityRecord::from_keys(state.facility_id.as_str(), &keys);
+    Json(json!({
+        "facility_id": record.facility_id,
+        "verifying_key": record.verifying_key,
+        "encryption_key": record.encryption_key,
     }))
 }
 
@@ -111,14 +176,15 @@ pub async fn create_patient(
         Err(e) => return outcome(StatusCode::INTERNAL_SERVER_ERROR, "exception", &e.to_string()),
     };
 
-    // 5. Build the envelope. Genesis version: no parents, vector clock at
-    //    counter 1 for the authoring facility.
+    // 5. Build the envelope. Genesis version (no parents) with the next
+    //    monotonic vector clock for the authoring facility.
     let author_pub = state.keypair.public_keys();
+    let vector_clock = next_vector_clock(&state).await;
     let builder = EnvelopeBuilder {
         version_id: VersionId::new(),
         resource_id: resource_id.clone(),
         resource_type: "Patient".to_string(),
-        vector_clock: VectorClock::from_facility(&state.facility_id, 1),
+        vector_clock,
         parent_version_ids: vec![],
         author_facility_id: state.facility_id.clone(),
         author_clinician_id: ClinicianId::new(),
@@ -127,8 +193,12 @@ pub async fn create_patient(
         plaintext,
     };
 
-    // 6. Seal — the facility is the sole recipient of its own events.
-    let recipients = vec![(&state.facility_id, &author_pub)];
+    // 6. Seal — the facility plus every configured peer can decrypt the event.
+    let mut recipients: Vec<(&FacilityId, &FacilityPublicKeys)> =
+        vec![(&state.facility_id, &author_pub)];
+    for (facility_id, keys) in state.recipients.iter() {
+        recipients.push((facility_id, keys));
+    }
     let envelope = match builder.seal(state.keypair.as_ref(), &recipients) {
         Ok(e) => e,
         Err(e) => return outcome(StatusCode::INTERNAL_SERVER_ERROR, "exception", &e.to_string()),
@@ -326,9 +396,41 @@ fn patient_matches_identifier(patient: &Value, filter: &str) -> bool {
             Some(sys) => id
                 .get("system")
                 .and_then(Value::as_str)
-                .map_or(false, |s| s == sys),
+                .is_some_and(|s| s == sys),
         }
     })
+}
+
+/// Compute the next vector clock for a locally authored version.
+///
+/// PSEP vector clocks are monotonic per facility: take the facility's highest
+/// observed counter (across all resources) and increment it. Using a fresh
+/// clock at counter 1 for every write would make later writes invisible to
+/// peers, who only pull counters above what they have already seen.
+async fn next_vector_clock(state: &AppState) -> VectorClock {
+    let mut vc = state
+        .log
+        .global_vector_clock()
+        .await
+        .unwrap_or_else(|_| VectorClock::new());
+    let next = vc.get(&state.facility_id).saturating_add(1);
+    vc.observe(&state.facility_id, next);
+    vc
+}
+
+/// Decode the little-endian u64 push watermark stored in `sync_state`.
+fn decode_watermark(bytes: Option<Vec<u8>>) -> Option<u64> {
+    let bytes = bytes?;
+    if bytes.len() != 8 {
+        return None;
+    }
+    let arr: [u8; 8] = bytes.as_slice().try_into().ok()?;
+    let value = u64::from_le_bytes(arr);
+    if value == 0 {
+        None
+    } else {
+        Some(value)
+    }
 }
 
 /// Current unix time in milliseconds. Wraps to 0 if the system clock is
@@ -374,11 +476,12 @@ pub async fn create_resource(
     };
 
     let author_pub = state.keypair.public_keys();
+    let vector_clock = next_vector_clock(&state).await;
     let builder = EnvelopeBuilder {
         version_id: VersionId::new(),
         resource_id: resource_id.clone(),
         resource_type: resource_type.clone(),
-        vector_clock: VectorClock::from_facility(&state.facility_id, 1),
+        vector_clock,
         parent_version_ids: vec![],
         author_facility_id: state.facility_id.clone(),
         author_clinician_id: ClinicianId::new(),
@@ -387,7 +490,11 @@ pub async fn create_resource(
         plaintext,
     };
 
-    let recipients = vec![(&state.facility_id, &author_pub)];
+    let mut recipients: Vec<(&FacilityId, &FacilityPublicKeys)> =
+        vec![(&state.facility_id, &author_pub)];
+    for (facility_id, keys) in state.recipients.iter() {
+        recipients.push((facility_id, keys));
+    }
     let envelope = match builder.seal(state.keypair.as_ref(), &recipients) {
         Ok(e) => e,
         Err(e) => return outcome(StatusCode::INTERNAL_SERVER_ERROR, "exception", &e.to_string()),

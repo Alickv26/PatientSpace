@@ -24,10 +24,11 @@ RUN cargo build --release -p patientspace-hub
 # ---- Stage 2: Runtime ----
 FROM debian:bookworm-slim
 
-# Install ca-certificates + libsqlite3.
+# Install ca-certificates + libsqlite3, plus curl for the Compose healthcheck.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     libsqlite3-0 \
+    curl \
     && rm -rf /var/lib/apt/lists/*
 
 # Create a non-root user.

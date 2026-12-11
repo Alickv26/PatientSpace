@@ -31,6 +31,10 @@ async fn start_core() -> (String, EventLog) {
         facility_id,
         keypair,
         log: log.clone(),
+        recipients: Arc::new(Vec::new()),
+        hub_url: None,
+        sync_enabled: false,
+        sync_status: None,
     };
 
     let app = Router::new()

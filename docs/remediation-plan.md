@@ -66,6 +66,7 @@ Every claim below was checked against the current tree (not the docs). Where `do
 
 ## 4. Phase 0 — Data integrity, sync, and truth (P0)
 
+**Status:** ✅ Implemented 2026-12-10 (see §17 change log for files).
 **Goal:** Make the running system safe and honest before adding features. Nothing else should ship ahead of this.
 **Exit criteria:** Create a patient, restart `core` with the same DB, read it back. Two `core` instances sync through the real hub binary. `/health` and the UI report true sync state.
 
@@ -526,3 +527,5 @@ P6-T1/T2/T3/T4 can run in parallel from day 1.
 | Date | Change |
 |---|---|
 | 2026-12-10 | Initial remediation plan. Verified baseline against current code; 7 phases, dependency graph, acceptance criteria, risks. |
+| 2026-12-10 | Phase 0 implemented: persistent keystore (`crates/sync/src/keys.rs`, `crates/core/src/bootstrap.rs`, `config.rs`); DB-backed hub registry + `patientspace-hub register` + `PATIENTSPACE_HUB_REGISTRY` (`crates/sync/src/log.rs`, `crates/hub/src/main.rs`, migration `20261210000001_facility_registry.sql`); `SyncAgent` started by `core`; `GET /api/sync/status` + `GET /api/facility` + frontend badge; tests `crates/core/tests/persistence.rs`, `crates/core/tests/sync_e2e.rs`, `crates/hub/tests/persistent_registry.rs`. Compose/README/env updated. |
+| 2026-12-11 | Phase 0 follow-up: runtime images now install `curl` so Compose healthchecks pass; `vite.config.ts` proxies `/api` and honours `VITE_PROXY_TARGET`; home KPIs report real pending-sync and hub state; core logs/replacement guard documented in `docs/sync-protocol.md` §5.7; real-binary restart and `hub register` smoke-tested. |

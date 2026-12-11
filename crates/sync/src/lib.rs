@@ -22,10 +22,11 @@ pub mod vector_clock;
 
 pub use agent::{
     AgentError, HandshakeRequest, HandshakeResponse, PullAckRequest, PullRequest, PushResponse,
-    RejectedEnvelope, SyncAgent, SyncStats,
+    RejectedEnvelope, SyncAgent, SyncStats, SyncStatus, SyncStatusSnapshot,
+    SYNC_STATE_LAST_PUSH_MS,
 };
 pub use envelope::{Envelope, EnvelopeBuilder, EnvelopeError, EnvelopeVersion};
-pub use keys::{FacilityKeypair, FacilityPublicKeys};
+pub use keys::{FacilityKeypair, FacilityPublicKeys, FacilityRecord, KeyError};
 pub use log::{EventLog, LogError, LogResult};
 pub use merge::{compute_merged_view, detect_conflicts, ConflictPair, FieldConflict, MergedView};
 pub use sneakernet::{
