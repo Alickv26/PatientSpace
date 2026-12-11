@@ -49,11 +49,18 @@ async fn main() -> anyhow::Result<()> {
 
     // Load the persistent facility keypair. This must happen before serving
     // requests: a fresh key would make existing records unreadable.
+    let passphrase = config::keystore_passphrase().context("read keystore passphrase")?;
     let keypair = Arc::new(
-        bootstrap::load_or_create_keypair(&cfg.keystore_path, &log)
+        bootstrap::load_or_create_keypair(&cfg.keystore_path, &log, passphrase.as_deref())
             .await
             .context("load facility keystore")?,
     );
+    if passphrase.is_none() {
+        tracing::info!(
+            "keystore is unencrypted at rest; set PATIENTSPACE_KEYSTORE_PASSPHRASE_FILE \
+             to encrypt it (see docs/sync-protocol.md §5.7)"
+        );
+    }
 
     // Peer public keys are included as recipients on every locally authored
     // envelope so those peers can decrypt records after a sync.

@@ -24,8 +24,10 @@
 //!   --encryption-key <base64 x25519>
 //! ```
 
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::Context;
 use axum::extract::DefaultBodyLimit;
@@ -111,15 +113,9 @@ async fn main() -> anyhow::Result<()> {
     let log = EventLog::open(&database_url).await?;
 
     // Build the facility registry from the database plus an optional file.
-    let mut registry = InMemoryFacilityRegistry::new();
-    for (facility_id, keys) in log
-        .list_facility_keys()
-        .await
-        .context("load facility registry from database")?
-    {
-        registry.register(facility_id, keys);
-    }
-    load_registry_file(&mut registry)?;
+    let registry = Arc::new(InMemoryFacilityRegistry::new());
+    let entries = build_registry_entries(&log).await?;
+    registry.replace_all(entries);
 
     if registry.is_empty() {
         tracing::warn!(
@@ -131,7 +127,20 @@ async fn main() -> anyhow::Result<()> {
         tracing::info!(facilities = registry.len(), "facility registry loaded");
     }
 
-    let state = HubState::new(log, Arc::new(registry));
+    // Keep the registry in sync with the database so `patientspace-hub
+    // register` takes effect without restarting the server. Set the interval
+    // to 0 to disable.
+    let refresh_secs = registry_refresh_secs();
+    if refresh_secs > 0 {
+        spawn_registry_refresh(
+            log.clone(),
+            Arc::clone(&registry),
+            Duration::from_secs(refresh_secs),
+        );
+        tracing::info!(refresh_secs, "facility registry auto-refresh enabled");
+    }
+
+    let state = HubState::new(log, registry);
 
     let app = Router::new()
         .route("/health", get(health))
@@ -153,13 +162,36 @@ async fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Load facility records from `PATIENTSPACE_HUB_REGISTRY`, if set.
-fn load_registry_file(registry: &mut InMemoryFacilityRegistry) -> anyhow::Result<()> {
+/// Read the full registry from the database plus `PATIENTSPACE_HUB_REGISTRY`.
+///
+/// File records win over database records for the same facility id.
+async fn build_registry_entries(
+    log: &EventLog,
+) -> anyhow::Result<HashMap<String, FacilityPublicKeys>> {
+    let mut entries = HashMap::new();
+
+    for (facility_id, keys) in log
+        .list_facility_keys()
+        .await
+        .context("load facility registry from database")?
+    {
+        entries.insert(facility_id, keys);
+    }
+
+    for (facility_id, keys) in registry_file_entries()? {
+        entries.insert(facility_id, keys);
+    }
+
+    Ok(entries)
+}
+
+/// Parse facility records from `PATIENTSPACE_HUB_REGISTRY`, if set.
+fn registry_file_entries() -> anyhow::Result<Vec<(String, FacilityPublicKeys)>> {
     let Some(path) = std::env::var_os("PATIENTSPACE_HUB_REGISTRY") else {
-        return Ok(());
+        return Ok(Vec::new());
     };
     if path.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
 
     let path = std::path::PathBuf::from(path);
@@ -168,6 +200,7 @@ fn load_registry_file(registry: &mut InMemoryFacilityRegistry) -> anyhow::Result
     let records: Vec<FacilityRecord> = serde_json::from_str(&json)
         .with_context(|| format!("parse hub registry file {}", path.display()))?;
 
+    let mut out = Vec::with_capacity(records.len());
     for record in records {
         let keys = record.public_keys().with_context(|| {
             format!(
@@ -176,9 +209,46 @@ fn load_registry_file(registry: &mut InMemoryFacilityRegistry) -> anyhow::Result
                 path.display()
             )
         })?;
-        registry.register(record.facility_id, keys);
+        out.push((record.facility_id, keys));
     }
-    Ok(())
+    Ok(out)
+}
+
+/// How often to reload the registry from the database, in seconds.
+/// `PATIENTSPACE_HUB_REGISTRY_REFRESH_SECS=0` disables auto-refresh.
+fn registry_refresh_secs() -> u64 {
+    std::env::var("PATIENTSPACE_HUB_REGISTRY_REFRESH_SECS")
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(10)
+}
+
+/// Periodically reload the registry so CLI registrations take effect without a
+/// hub restart. Errors are logged and the previous registry is kept.
+fn spawn_registry_refresh(
+    log: EventLog,
+    registry: Arc<InMemoryFacilityRegistry>,
+    interval: Duration,
+) {
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(interval);
+        // The first tick fires immediately; the registry was just loaded.
+        ticker.tick().await;
+
+        loop {
+            ticker.tick().await;
+            match build_registry_entries(&log).await {
+                Ok(entries) => {
+                    tracing::debug!(facilities = entries.len(), "facility registry refreshed");
+                    registry.replace_all(entries);
+                }
+                Err(e) => tracing::warn!(
+                    error = %e,
+                    "facility registry refresh failed; keeping previous registry"
+                ),
+            }
+        }
+    });
 }
 
 async fn health() -> axum::Json<serde_json::Value> {

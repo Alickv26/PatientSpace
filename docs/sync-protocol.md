@@ -208,10 +208,26 @@ The policy is evaluated locally on the author's machine; the recipient list is e
 
 ### 5.7 Keystore persistence (v0.1 implementation)
 - The facility keypair is written once, on first boot, to `PATIENTSPACE_KEYSTORE_PATH`. When unset it defaults to a sibling of the SQLite database (for example `/data/patientspace.db` → `/data/patientspace.keystore`).
-- The file is JSON v1: `{"version":1,"signing_key":"<base64 ed25519 secret>","encryption_secret":"<base64 x25519 secret>"}`. It is written atomically (temp file + rename) with Unix mode `0600`.
+- **V1 (plaintext):** `{"version":1,"signing_key":"<base64 ed25519 secret>","encryption_secret":"<base64 x25519 secret>"}`. Written atomically (temp file + rename) with Unix mode `0600`.
+- **V2 (encrypted at rest):** the 64 raw secret bytes (Ed25519 secret ‖ X25519 secret) are encrypted with AES-256-GCM under a key derived from the operator passphrase with Argon2id (19 MiB, 2 iterations, 1 lane). The Argon2 parameters, salt, and nonce are stored alongside the ciphertext so the file stays decryptable if defaults change:
+
+  ```json
+  {
+    "version": 2,
+    "kdf": "argon2id",
+    "m_cost": 19456,
+    "t_cost": 2,
+    "p_cost": 1,
+    "salt": "<base64, 16 bytes>",
+    "nonce": "<base64, 12 bytes>",
+    "ciphertext": "<base64>"
+  }
+  ```
+
+- Supply the passphrase with `PATIENTSPACE_KEYSTORE_PASSPHRASE_FILE` (preferred: a secret file, not visible in `docker inspect`) or `PATIENTSPACE_KEYSTORE_PASSPHRASE`. Setting a passphrase on a facility that already has a v1 keystore **upgrades it in place** on the next boot, keeping the same keys. Opening a v2 keystore without the passphrase (or with the wrong one) fails loudly; it never silently falls back to generating a new key.
 - If the keystore is missing while the local event log already contains envelopes, `patientspace-core` **refuses to start** instead of generating a new key. This prevents silent, total loss of access to historical records.
 - Public keys (safe to share) are exposed at `GET /api/facility` and can be fed directly to `patientspace-hub register` or a `PATIENTSPACE_HUB_REGISTRY` file.
-- Keystore encryption at rest with an operator passphrase is planned but not yet implemented; until then, protect the file with filesystem permissions and backups (see risk R-07 in `docs/remediation-plan.md`).
+- Back up the keystore **and** its passphrase separately (for example, the keystore on the facility disk and the passphrase in the regional secret store). Losing either means historical records cannot be decrypted (risk R-07 in `docs/remediation-plan.md`).
 
 ---
 
@@ -316,6 +332,8 @@ Response (CBOR):
 ```
 
 The hub is **idempotent** — pushing the same envelope twice is a no-op (`accepted: []` on the second push).
+
+The facility advances its push watermark only after a push cycle with **zero rejections**. Envelopes the hub rejected (unknown facility, bad signature, internal error) stay pending and are retried on the next cycle; `/api/sync/status` keeps reporting them in `pending_push` until they are accepted.
 
 ### 7.4 Pull (hub → facility)
 

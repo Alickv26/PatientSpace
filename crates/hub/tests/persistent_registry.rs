@@ -21,8 +21,8 @@ use patientspace_sync::{
 };
 
 /// Start a hub backed by an existing event log + registry on a random port.
-async fn start_hub(log: EventLog, registry: InMemoryFacilityRegistry) -> String {
-    let state = HubState::new(log, Arc::new(registry));
+async fn start_hub(log: EventLog, registry: Arc<InMemoryFacilityRegistry>) -> String {
+    let state = HubState::new(log, registry);
     let app = Router::new()
         .route("/health", get(|| async { "ok" }))
         .route("/psep/v1/handshake", post(endpoints::handshake))
@@ -109,11 +109,11 @@ async fn registry_survives_restart_and_accepts_registered_facility() {
     }
     assert_eq!(registry.len(), 1, "registration must survive restart");
 
-    let hub_url = start_hub(log, registry).await;
+    let hub_url = start_hub(log, Arc::new(registry)).await;
 
     // A registered facility is accepted.
     let env_a = signed_envelope(&kp_a, &fid_a);
-    let accepted = push(&hub_url, &[env_a.clone()]).await;
+    let accepted = push(&hub_url, std::slice::from_ref(&env_a)).await;
     assert!(
         accepted.rejected.is_empty(),
         "rejected: {:?}",
@@ -125,9 +125,50 @@ async fn registry_survives_restart_and_accepts_registered_facility() {
     let kp_c = FacilityKeypair::generate();
     let fid_c = FacilityId::new("F-UNREGISTERED");
     let env_c = signed_envelope(&kp_c, &fid_c);
-    let rejected = push(&hub_url, &[env_c.clone()]).await;
+    let rejected = push(&hub_url, std::slice::from_ref(&env_c)).await;
     assert!(rejected.accepted.is_empty());
     assert_eq!(rejected.rejected.len(), 1);
     assert_eq!(rejected.rejected[0].version_id, env_c.version_id);
     assert_eq!(rejected.rejected[0].reason, "unknown_facility");
+}
+
+#[tokio::test]
+async fn replace_all_makes_late_registration_visible_without_restart() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db_path = dir.path().join("hub.db");
+    let db_url = format!("sqlite://{}?mode=rwc", db_path.display());
+
+    let log = EventLog::open(&db_url).await.expect("open hub log");
+    let registry = Arc::new(InMemoryFacilityRegistry::new());
+    let hub_url = start_hub(log.clone(), registry.clone()).await;
+
+    let kp = FacilityKeypair::generate();
+    let fid = FacilityId::new("F-LATE");
+    let env = signed_envelope(&kp, &fid);
+
+    // Not registered yet: rejected.
+    let rejected = push(&hub_url, std::slice::from_ref(&env)).await;
+    assert!(rejected.accepted.is_empty());
+    assert_eq!(rejected.rejected.len(), 1);
+    assert_eq!(rejected.rejected[0].reason, "unknown_facility");
+
+    // Simulate `patientspace-hub register` followed by the hub's background
+    // refresh (without restarting the server).
+    log.register_facility(&fid, &kp.public_keys())
+        .await
+        .expect("register");
+    let mut entries = std::collections::HashMap::new();
+    for (id, keys) in log.list_facility_keys().await.expect("list") {
+        entries.insert(id, keys);
+    }
+    registry.replace_all(entries);
+
+    // The same envelope is now accepted.
+    let accepted = push(&hub_url, std::slice::from_ref(&env)).await;
+    assert!(
+        accepted.rejected.is_empty(),
+        "rejected: {:?}",
+        accepted.rejected
+    );
+    assert_eq!(accepted.accepted, vec![env.version_id]);
 }

@@ -513,8 +513,8 @@ P6-T1/T2/T3/T4 can run in parallel from day 1.
 
 | ID | Decision | Needed before | Recommendation |
 |---|---|---|---|
-| D-01 | Keystore encryption vs file permissions for v1 | P0-T1 | Encrypt with passphrase; fall back to `0600` + warning if no passphrase |
-| D-02 | Hub registry: config file vs DB + CLI vs admin endpoint | P0-T2 | Config file first, DB+CLI second |
+| D-01 | Keystore encryption vs file permissions for v1 | P0-T1 | **Resolved.** Optional v2 encrypted keystore (Argon2id + AES-256-GCM) via `PATIENTSPACE_KEYSTORE_PASSPHRASE_FILE`; plaintext v1 remains the default with `0600` and a startup warning. v1 files upgrade in place when a passphrase is configured. |
+| D-02 | Hub registry: config file vs DB + CLI vs admin endpoint | P0-T2 | **Resolved.** DB-backed registry + `patientspace-hub register`, with an optional `PATIENTSPACE_HUB_REGISTRY` file layered on top. Running hubs auto-reload every `PATIENTSPACE_HUB_REGISTRY_REFRESH_SECS` (default 10s), so no restart is needed. |
 | D-03 | Import job execution: in-process background task vs worker | P1-T5 | In-process tokio task + persisted job row |
 | D-04 | Chart library | P3-T4 | uPlot (tiny) or Chart.js; avoid ECharts bundle size |
 | D-05 | Frontend serving: adapter-node vs axum static | P6-T2 | axum serving static build for single-binary deployment |
@@ -529,3 +529,4 @@ P6-T1/T2/T3/T4 can run in parallel from day 1.
 | 2026-12-10 | Initial remediation plan. Verified baseline against current code; 7 phases, dependency graph, acceptance criteria, risks. |
 | 2026-12-10 | Phase 0 implemented: persistent keystore (`crates/sync/src/keys.rs`, `crates/core/src/bootstrap.rs`, `config.rs`); DB-backed hub registry + `patientspace-hub register` + `PATIENTSPACE_HUB_REGISTRY` (`crates/sync/src/log.rs`, `crates/hub/src/main.rs`, migration `20261210000001_facility_registry.sql`); `SyncAgent` started by `core`; `GET /api/sync/status` + `GET /api/facility` + frontend badge; tests `crates/core/tests/persistence.rs`, `crates/core/tests/sync_e2e.rs`, `crates/hub/tests/persistent_registry.rs`. Compose/README/env updated. |
 | 2026-12-11 | Phase 0 follow-up: runtime images now install `curl` so Compose healthchecks pass; `vite.config.ts` proxies `/api` and honours `VITE_PROXY_TARGET`; home KPIs report real pending-sync and hub state; core logs/replacement guard documented in `docs/sync-protocol.md` §5.7; real-binary restart and `hub register` smoke-tested. |
+| 2026-12-11 | Phase 0 polish: hub registry now hot-reloads from SQLite/file (`PATIENTSPACE_HUB_REGISTRY_REFRESH_SECS`, default 10s) so registration needs no restart; optional encrypted keystore at rest (Argon2id + AES-256-GCM, v2 format, v1 backward compatible and auto-upgraded when a passphrase is set). Also fixed push truthfulness: the push watermark no longer advances past hub-rejected envelopes, so `pending_push` cannot drop to zero while data is unsynced. Tests: late-registration hot reload, encrypted keystore round-trips/rejection, passphrase upgrade, and reject-then-retry watermark. |

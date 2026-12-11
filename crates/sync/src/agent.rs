@@ -500,16 +500,37 @@ impl SyncAgent {
         }
 
         // Push in batches of `max_envelopes_per_push`.
+        let mut had_rejection = false;
         for chunk in envelopes.chunks(self.max_envelopes_per_push) {
             let response = self.push(session_id, chunk).await?;
             stats.envelopes_pushed += response.accepted.len() as u64;
             stats.envelopes_rejected += response.rejected.len() as u64;
             stats.bytes_pushed += response.bytes_received;
+
+            if let Some(first) = response.rejected.first() {
+                had_rejection = true;
+                tracing::warn!(
+                    rejected = response.rejected.len(),
+                    reason = %first.reason,
+                    "hub rejected envelopes; they will be retried"
+                );
+            }
         }
 
-        // Advance the watermark to the fetch time. Any envelope ingested
-        // after `fetch_time` will be caught on the next cycle.
-        self.set_last_push_ms(fetch_time).await?;
+        if had_rejection {
+            // Do not advance the watermark: rejected envelopes are still
+            // pending and must be retried. Accepted-but-not-yet-watermarked
+            // envelopes will be re-sent too, which is safe because hub ingest
+            // is idempotent and duplicates are not reported as rejections.
+            tracing::warn!(
+                watermark = watermark,
+                "push cycle had rejections; keeping push watermark so they retry"
+            );
+        } else {
+            // Advance the watermark to the fetch time. Any envelope ingested
+            // after `fetch_time` will be caught on the next cycle.
+            self.set_last_push_ms(fetch_time).await?;
+        }
 
         Ok(())
     }
@@ -678,6 +699,7 @@ mod tests {
         push_required: Arc<AtomicBool>,
         pull_required: Arc<AtomicBool>,
         handshake_should_fail: Arc<AtomicBool>,
+        reject_all: Arc<AtomicBool>,
         events: Arc<Mutex<Vec<String>>>,
     }
 
@@ -733,15 +755,25 @@ mod tests {
         let mut accepted = Vec::new();
         let mut rejected = Vec::new();
         let mut received = state.received_envelopes.lock().unwrap();
-        for env in envelopes {
-            if received.contains(&env.version_id) {
+
+        if state.reject_all.load(Ordering::SeqCst) {
+            for env in envelopes {
                 rejected.push(RejectedEnvelope {
                     version_id: env.version_id,
-                    reason: "duplicate".to_string(),
+                    reason: "unknown_facility".to_string(),
                 });
-            } else {
-                received.push(env.version_id);
-                accepted.push(env.version_id);
+            }
+        } else {
+            for env in envelopes {
+                if received.contains(&env.version_id) {
+                    rejected.push(RejectedEnvelope {
+                        version_id: env.version_id,
+                        reason: "duplicate".to_string(),
+                    });
+                } else {
+                    received.push(env.version_id);
+                    accepted.push(env.version_id);
+                }
             }
         }
 
@@ -911,6 +943,43 @@ mod tests {
         assert_eq!(
             state.received_envelopes.lock().unwrap().len(),
             5
+        );
+    }
+
+    #[tokio::test]
+    async fn rejected_envelopes_keep_pending_and_retry() {
+        let state = MockHubState::default();
+        state.pull_required.store(true, Ordering::SeqCst);
+        state.reject_all.store(true, Ordering::SeqCst);
+
+        let (agent, state) = make_agent(&state).await;
+        let kp = FacilityKeypair::generate();
+        let fid = FacilityId::new("F-TEST");
+        let env = make_envelope(&kp, &fid);
+        agent.log.ingest(&env).await.unwrap();
+
+        // The hub rejects everything (e.g. the facility is not registered yet).
+        let stats = agent.run_once().await.expect("run_once");
+        assert_eq!(stats.envelopes_pushed, 0);
+        assert_eq!(stats.envelopes_rejected, 1);
+        assert_eq!(
+            agent.get_last_push_ms().await.unwrap(),
+            0,
+            "watermark must not advance past rejected envelopes"
+        );
+        assert_eq!(agent.log.count_pending_push(&fid, 0).await.unwrap(), 1);
+
+        // Once accepted, the watermark advances and the queue drains.
+        state.reject_all.store(false, Ordering::SeqCst);
+        let stats = agent.run_once().await.expect("run_once");
+        assert_eq!(stats.envelopes_pushed, 1);
+        assert_eq!(stats.envelopes_rejected, 0);
+
+        let watermark = agent.get_last_push_ms().await.unwrap();
+        assert!(watermark > 0, "watermark should advance after acceptance");
+        assert_eq!(
+            agent.log.count_pending_push(&fid, watermark).await.unwrap(),
+            0
         );
     }
 

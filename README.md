@@ -60,7 +60,10 @@ On first boot the core writes a facility keystore next to its SQLite database
 **Back this file up.** It holds the private keys used to decrypt everything this
 facility has ever stored or synced. If it is lost, historical records become
 unreadable, and the core will refuse to start against a non-empty database rather
-than silently generating a replacement.
+than silently generating a replacement. Set
+`PATIENTSPACE_KEYSTORE_PASSPHRASE_FILE` (preferred) or
+`PATIENTSPACE_KEYSTORE_PASSPHRASE` to encrypt it at rest with Argon2id +
+AES-256-GCM; existing plaintext keystores are upgraded in place on the next boot.
 
 ### Build & run the Rust hub (national binary)
 ```bash
@@ -84,10 +87,11 @@ cargo run -p patientspace-hub -- register \
   --encryption-key <encryption_key>
 ```
 
-Registrations are stored in the hub database and survive restarts. The hub loads
-its registry at boot, so **restart the hub after registering** if it is already
-running. You can also point the hub at a JSON file with
-`PATIENTSPACE_HUB_REGISTRY`, using the same format as the `curl` output
+Registrations are stored in the hub database and survive restarts. A running hub
+reloads them from the database every 10 seconds
+(`PATIENTSPACE_HUB_REGISTRY_REFRESH_SECS`, 0 disables), so no restart is needed.
+You can also point the hub at a JSON file with `PATIENTSPACE_HUB_REGISTRY`, using
+the same format as the `curl` output
 (`[{"facility_id":...,"verifying_key":...,"encryption_key":...}]`).
 
 For two-facility sync, each core must also know the other facility's **public**

@@ -48,6 +48,7 @@ ciborium-io = "0.2"
 ed25519-dalek = { version = "3.0", features = ["rand_core", "pkcs8", "serde"] }
 x25519-dalek = { version = "3.0", features = ["static_secrets", "serde"] }
 aes-gcm = "0.10"
+argon2 = "0.5"
 sha2 = "0.10"
 hmac = "0.12"
 blake3 = "1.5"

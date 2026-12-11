@@ -23,8 +23,7 @@
 #          --facility-id F-DOCKER1 \
 #          --verifying-key <verifying_key> \
 #          --encryption-key <encryption_key>
-#   4. Restart the hub so it reloads the registry:
-#        docker compose restart hub
+#   4. The running hub reloads registrations within ~10s; no restart needed.
 #   The registration is stored in /data/hub.db and survives restarts.
 
 services:
@@ -43,6 +42,7 @@ services:
       # Facilities can also be registered from a JSON file in the same format
       # as PATIENTSPACE_RECIPIENTS:
       # PATIENTSPACE_HUB_REGISTRY: "/data/registry.json"
+      PATIENTSPACE_HUB_REGISTRY_REFRESH_SECS: "10"
       RUST_LOG: "info,patientspace=debug"
     healthcheck:
       test: ["CMD", "curl", "-sf", "http://localhost:8081/health"]
@@ -70,6 +70,8 @@ services:
       # obvious what must be backed up. Losing this file makes stored records
       # undecryptable.
       PATIENTSPACE_KEYSTORE_PATH: "/data/patientspace.keystore"
+      # Optional: mount a secret and uncomment to encrypt the keystore at rest.
+      # PATIENTSPACE_KEYSTORE_PASSPHRASE_FILE: "/run/secrets/keystore-passphrase"
       PATIENTSPACE_HUB_URL: "http://hub:8081"
       PATIENTSPACE_SYNC_ENABLED: "true"
       RUST_LOG: "info,patientspace=debug"

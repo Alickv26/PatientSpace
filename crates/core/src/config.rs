@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use anyhow::{Context, bail};
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize, Clone)]
@@ -75,6 +76,37 @@ fn default_keystore_path(database_url: &str) -> PathBuf {
     } else {
         path.join("patientspace.keystore")
     }
+}
+
+/// Read the keystore passphrase from the environment.
+///
+/// `PATIENTSPACE_KEYSTORE_PASSPHRASE_FILE` (preferred) takes precedence over
+/// `PATIENTSPACE_KEYSTORE_PASSPHRASE`. The value is not stored in [`Config`]
+/// so it is not accidentally logged.
+pub fn keystore_passphrase() -> anyhow::Result<Option<String>> {
+    if let Some(path) = std::env::var_os("PATIENTSPACE_KEYSTORE_PASSPHRASE_FILE") {
+        if !path.is_empty() {
+            let path = PathBuf::from(path);
+            let value = std::fs::read_to_string(&path).with_context(|| {
+                format!(
+                    "read PATIENTSPACE_KEYSTORE_PASSPHRASE_FILE {}",
+                    path.display()
+                )
+            })?;
+            let value = value.trim_end_matches(['\r', '\n']).to_string();
+            if value.is_empty() {
+                bail!(
+                    "PATIENTSPACE_KEYSTORE_PASSPHRASE_FILE {} is empty",
+                    path.display()
+                );
+            }
+            return Ok(Some(value));
+        }
+    }
+
+    Ok(std::env::var("PATIENTSPACE_KEYSTORE_PASSPHRASE")
+        .ok()
+        .filter(|p| !p.is_empty()))
 }
 
 fn env_bool(key: &str, default: bool) -> bool {

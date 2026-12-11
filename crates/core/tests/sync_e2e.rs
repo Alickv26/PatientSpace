@@ -34,7 +34,7 @@ async fn open_state(
 ) -> (AppState, Arc<FacilityKeypair>) {
     let log = EventLog::open(db_url).await.expect("open core log");
     let keypair = Arc::new(
-        bootstrap::load_or_create_keypair(keystore, &log)
+        bootstrap::load_or_create_keypair(keystore, &log, None)
             .await
             .expect("load or create keypair"),
     );

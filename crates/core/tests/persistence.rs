@@ -18,7 +18,7 @@ use patientspace_sync::{EventLog, FacilityPublicKeys, SYNC_STATE_LAST_PUSH_MS};
 async fn open_state(db_url: &str, keystore: &std::path::Path) -> (AppState, EventLog) {
     let log = EventLog::open(db_url).await.expect("open log");
     let keypair = Arc::new(
-        bootstrap::load_or_create_keypair(keystore, &log)
+        bootstrap::load_or_create_keypair(keystore, &log, None)
             .await
             .expect("load or create keypair"),
     );
