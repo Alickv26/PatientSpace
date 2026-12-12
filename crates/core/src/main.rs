@@ -148,7 +148,10 @@ async fn main() -> anyhow::Result<()> {
             "/fhir/{resource_type}",
             get(http::list_resources).post(http::create_resource),
         )
-        .route("/fhir/{resource_type}/{id}", get(http::get_resource))
+        .route(
+            "/fhir/{resource_type}/{id}",
+            get(http::get_resource).put(http::update_resource),
+        )
         .with_state(state);
 
     let addr: SocketAddr = cfg.bind.parse()?;

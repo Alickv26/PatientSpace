@@ -78,6 +78,7 @@
     { href: '/encounters/prescribe', label: 'Prescribe', icon: '✍️' },
     { href: '/pharmacy/dispense', label: 'Dispense', icon: '📦' },
     { href: '/dashboards', label: 'Dashboards', icon: '📊' },
+    { href: '/conflicts', label: 'Conflicts', icon: '⚠️' },
   ];
 </script>
 

@@ -109,10 +109,10 @@ All Phase 0 work is committed to `main`. No further work in this phase.
 | P1-T19 | Patient list screen → `GET /Patient` | ✅ | Alickv26 | P1-T12 | 1d | `/patients` shows a table: Smartcard, NRC, Name, Gender, DOB. Pagination. Click row → `/patients/{id}`. |
 | P1-T20 | Patient detail screen → `GET /Patient/{id}` | ✅ | Alickv26 | P1-T11 | 2d | `/patients/{id}` shows demographics, identifiers, contact, address. Tabs for Encounters / Observations / Medications (empty in v0.1). Conflict banner if `conflict` extension present. |
 | P1-T21 | Patient search box | ✅ | Alickv26 | P1-T13, P1-T19 | 1d | Top of `/patients` page: search by Smartcard or NRC. Debounced 300ms. |
-| P1-T22 | Triage encounter screen (stub) | ✅ | Alickv26 | — | 2d | `/encounters/triage?patient={id}` form: vitals (BP, HR, temp, weight), presenting complaint, triage category. POST stubbed — saves to local state only for now. |
-| P1-T23 | Consultation encounter screen (stub) | ✅ | Alickv26 | P1-T22 | 2d | `/encounters/consultation?patient={id}&encounter={id}` form: diagnosis (ICD-10 autocomplete), notes, plan. POST stubbed. |
-| P1-T24 | Prescription screen (stub) | ✅ | Alickv26 | P1-T23 | 2d | `/encounters/prescribe?encounter={id}` form: medication (ATC autocomplete), dose, frequency, duration. POST stubbed. |
-| P1-T25 | Pharmacy dispense screen (stub) | ✅ | Alickv26 | P1-T24 | 1d | `/pharmacy/dispense?request={id}` form: confirm dispense, quantity, batch. POST stubbed. |
+| P1-T22 | Triage encounter screen (stub) | ✅ | Alickv26 | — | 2d | `/encounters/triage?patient={id}` form: vitals (BP, HR, temp, weight), presenting complaint, triage category. Persists an `Encounter` (`arrived`) plus LOINC vital-sign and presenting-complaint `Observation`s, then opens consultation with the real encounter id. |
+| P1-T23 | Consultation encounter screen (stub) | ✅ | Alickv26 | P1-T22 | 2d | `/encounters/consultation?patient={id}&encounter={id}` form: diagnosis (ICD-10 code), notes, plan. Persists a `Condition` and a note `Observation`, moves the encounter to `in-progress`, then opens prescribing. |
+| P1-T24 | Prescription screen (stub) | ✅ | Alickv26 | P1-T23 | 2d | `/encounters/prescribe?patient={id}&encounter={id}` form: medication (ATC code), dose, frequency, duration. Persists a `MedicationRequest` and opens dispensing with the request id. |
+| P1-T25 | Pharmacy dispense screen (stub) | ✅ | Alickv26 | P1-T24 | 1d | `/pharmacy/dispense?patient={id}&encounter={id}&request={id}` form: confirm dispense, quantity, batch. Persists a `MedicationDispense`, marks the request `completed`, and returns to the patient record. |
 
 ### Epic P1-E5: DevOps
 
@@ -163,7 +163,7 @@ All Phase 0 work is committed to `main`. No further work in this phase.
 
 | ID | Task | Status | Owner | Deps | Effort | Acceptance criteria |
 |---|---|---|---|---|---|---|
-| P2-T11 | Conflict review queue in Svelte | ⏳ | — | P1-T20 | 3d | `/conflicts` page lists all `clinical_review` conflicts at this facility. Each item shows patient name, conflicting fields, both authors, timestamps. |
+| P2-T11 | Conflict review queue in Svelte | ⏳ | — | P1-T20 | 3d | `/conflicts` page lists all `clinical_review` conflicts at this facility. Each item shows patient name, conflicting fields, both authors, timestamps. **Partial:** read-only patient-level queue now exists; field-level details and resolution are pending. |
 | P2-T12 | 3-way merge display | ⏳ | — | P2-T11 | 3d | Detail view shows common ancestor + both concurrent versions side-by-side. Diff highlighting per field. |
 | P2-T13 | Clinician resolution flow | ⏳ | — | P2-T12 | 4d | Clinician picks one value (or types a new one) → POST creates a new version with 2 parents (merge version). Conflict cleared. All actions audited. |
 
@@ -180,12 +180,12 @@ All Phase 0 work is committed to `main`. No further work in this phase.
 
 | ID | Task | Status | Owner | Deps | Effort | Acceptance criteria |
 |---|---|---|---|---|---|---|
-| P2-T18 | `Encounter` resource + persistence | ⏳ | — | P1-T10 | 4d | FHIR R5 Encounter modeled. `POST /fhir/Encounter`, `GET /fhir/Encounter/{id}`, `GET /fhir/Encounter?patient={id}`. Triage / consultation / pharmacy dispense are Encounter serviceTypes. |
-| P2-T19 | `Observation` resource | ⏳ | — | P2-T18 | 3d | Vitals, lab results. LOINC codes. `GET /fhir/Observation?patient={id}&code={loinc}`. |
-| P2-T20 | `MedicationRequest` resource | ⏳ | — | P2-T18 | 3d | WHO ATC codes. Prescription screen wired up. |
-| P2-T21 | `MedicationDispense` resource | ⏳ | — | P2-T20 | 2d | Pharmacy dispense screen wired up. Stock deduction integration stubbed. |
-| P2-T22 | `Condition` resource | ⏳ | — | P2-T18 | 2d | ICD-10 coded diagnoses. Encounter.diagnosis references these. |
-| P2-T23 | Wire frontend stub screens to real endpoints | ⏳ | — | P2-T18–P2-T22 | 4d | Replace the local-state stubs from P1-T22 through P1-T25 with real `POST` calls. |
+| P2-T18 | `Encounter` resource + persistence | ✅ | — | P1-T10 | 4d | FHIR R5 Encounter modeled. `POST /fhir/Encounter`, `GET /fhir/Encounter/{id}`, `GET /fhir/Encounter?patient={id}`. Triage / consultation / pharmacy dispense are Encounter serviceTypes. |
+| P2-T19 | `Observation` resource | ✅ | — | P2-T18 | 3d | Vitals, lab results. LOINC codes. `GET /fhir/Observation?patient={id}&code={loinc}`. |
+| P2-T20 | `MedicationRequest` resource | ✅ | — | P2-T18 | 3d | WHO ATC codes. Prescription screen wired up. |
+| P2-T21 | `MedicationDispense` resource | ✅ | — | P2-T20 | 2d | Pharmacy dispense screen wired up. Request is marked `completed` after dispense; stock deduction remains stubbed. |
+| P2-T22 | `Condition` resource | ✅ | — | P2-T18 | 2d | ICD-10 coded diagnoses. Encounter.diagnosis references these. |
+| P2-T23 | Wire frontend stub screens to real endpoints | ✅ | — | P2-T18–P2-T22 | 4d | Replace the local-state stubs from P1-T22 through P1-T25 with real `POST` calls. |
 
 ### Epic P2-E6: Field-deployment readiness
 

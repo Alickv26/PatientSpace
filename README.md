@@ -137,7 +137,7 @@ cargo test --workspace
 - [`direction.md`](./direction.md) — the 10 locked-in product & architecture decisions, including the Svelte-vs-React rationale.
 - [`docs/sync-protocol.md`](./docs/sync-protocol.md) — PSEP v0.1 sync protocol: envelopes, vector clocks, sealed-box encryption, conflict resolution, HTTPS + sneakernet transports, and SmartCare migration.
 - [`docs/smartcare-migration.md`](./docs/smartcare-migration.md) — SmartCare FHIR import: CLI, `/import` UI, HTTP API, identifier normalization, idempotency, and validation semantics.
-- [`docs/implementation-plan.md`](./docs/implementation-plan.md) — the canonical task list. Agents pick up ⏳ tasks from here and update status as work progresses. Phases 0 and 1 are complete.
+- [`docs/implementation-plan.md`](./docs/implementation-plan.md) — the canonical task list. Agents pick up ⏳ tasks from here and update status as work progresses. Phases 0–2 are complete; clinical workflow and patient scoping are wired end to end.
 - [`docs/remediation-plan.md`](./docs/remediation-plan.md) — verified gap audit and phased remediation plan (data integrity, import, scoping, dashboards, auth, offline, infra).
 
 ## License

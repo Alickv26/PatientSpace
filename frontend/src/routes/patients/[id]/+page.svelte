@@ -10,15 +10,22 @@
     hasConflict,
     type Patient,
   } from '$lib/api/patient';
+  import {
+    listResources,
+    codeText,
+    type Encounter,
+    type Observation,
+    type MedicationRequest,
+  } from '$lib/api/resources';
 
   let patient = $state<Patient | null>(null);
   let loading = $state(true);
   let error = $state('');
   let activeTab = $state<'encounters' | 'observations' | 'medications'>('encounters');
 
-  let encounters = $state<any[]>([]);
-  let observations = $state<any[]>([]);
-  let medications = $state<any[]>([]);
+  let encounters = $state<Encounter[]>([]);
+  let observations = $state<Observation[]>([]);
+  let medications = $state<MedicationRequest[]>([]);
 
   let id = $derived(page.params.id);
 
@@ -28,25 +35,18 @@
     try {
       patient = await getPatient(id);
 
-      // Fetch encounters, observations, and medications for this patient
-      const [encResp, obsResp, medResp] = await Promise.all([
-        fetch(`/fhir/Encounter?_count=100`).catch(() => null),
-        fetch(`/fhir/Observation?_count=100`).catch(() => null),
-        fetch(`/fhir/MedicationRequest?_count=100`).catch(() => null),
+      // Scope every clinical query to this patient. Passing the patient id
+      // (rather than fetching everything) is the privacy boundary: another
+      // patient's resources must never appear here.
+      const [enc, obs, med] = await Promise.all([
+        listResources<Encounter>('Encounter', { patient: patient.id, count: 100 }).catch(() => null),
+        listResources<Observation>('Observation', { patient: patient.id, count: 100 }).catch(() => null),
+        listResources<MedicationRequest>('MedicationRequest', { patient: patient.id, count: 100 }).catch(() => null),
       ]);
 
-      if (encResp?.ok) {
-        const bundle = await encResp.json();
-        encounters = (bundle.entry ?? []).map((e: any) => e.resource);
-      }
-      if (obsResp?.ok) {
-        const bundle = await obsResp.json();
-        observations = (bundle.entry ?? []).map((e: any) => e.resource);
-      }
-      if (medResp?.ok) {
-        const bundle = await medResp.json();
-        medications = (bundle.entry ?? []).map((e: any) => e.resource);
-      }
+      encounters = enc?.resources ?? [];
+      observations = obs?.resources ?? [];
+      medications = med?.resources ?? [];
     } catch (err) {
       error = err instanceof Error ? err.message : 'Failed to load patient';
     } finally {
@@ -56,27 +56,27 @@
 
   onMount(load);
 
-  function encounterReason(e: any): string {
-    return e.reasonCode?.[0]?.text ?? '—';
+  function encounterReason(e: Encounter): string {
+    return e.reasonCode?.[0]?.text ?? codeText(e.reasonCode?.[0]);
   }
 
-  function encounterDate(e: any): string {
+  function encounterDate(e: Encounter): string {
     return e.period?.start ? new Date(e.period.start).toLocaleDateString() : '—';
   }
 
-  function observationDisplay(o: any): string {
-    const code = o.code?.text ?? o.code?.coding?.[0]?.display ?? '—';
+  function observationDisplay(o: Observation): string {
+    const code = codeText(o.code);
     const value = o.valueQuantity?.value ?? o.valueString ?? '—';
     const unit = o.valueQuantity?.unit ?? '';
     return `${code}: ${value} ${unit}`.trim();
   }
 
-  function observationDate(o: any): string {
+  function observationDate(o: Observation): string {
     return o.effectiveDateTime ? new Date(o.effectiveDateTime).toLocaleDateString() : '—';
   }
 
-  function medicationDisplay(m: any): string {
-    return m.medicationCodeableConcept?.text ?? m.medicationCodeableConcept?.coding?.[0]?.display ?? '—';
+  function medicationDisplay(m: MedicationRequest): string {
+    return codeText(m.medicationCodeableConcept);
   }
 </script>
 
@@ -154,7 +154,7 @@
         <div class="table-wrap">
           <table class="data">
             <thead>
-              <tr><th>Date</th><th>Reason</th><th>Status</th></tr>
+              <tr><th>Date</th><th>Reason</th><th>Status</th><th></th></tr>
             </thead>
             <tbody>
               {#each encounters as e (e.id)}
@@ -162,6 +162,11 @@
                   <td>{encounterDate(e)}</td>
                   <td>{encounterReason(e)}</td>
                   <td>{e.status ?? '—'}</td>
+                  <td>
+                    <a href={`/encounters/consultation?patient=${encodeURIComponent(patient.id)}&encounter=${encodeURIComponent(e.id)}`}>
+                      <button>Consult</button>
+                    </a>
+                  </td>
                 </tr>
               {/each}
             </tbody>
@@ -198,13 +203,20 @@
         <div class="table-wrap">
           <table class="data">
             <thead>
-              <tr><th>Medication</th><th>Status</th></tr>
+              <tr><th>Medication</th><th>Status</th><th></th></tr>
             </thead>
             <tbody>
               {#each medications as m (m.id)}
                 <tr>
                   <td>{medicationDisplay(m)}</td>
                   <td>{m.status ?? '—'}</td>
+                  <td>
+                    {#if m.status !== 'completed' && m.status !== 'cancelled'}
+                      <a href={`/pharmacy/dispense?patient=${encodeURIComponent(patient.id)}&encounter=${encodeURIComponent(m.encounter?.reference?.split('/').pop() ?? '')}&request=${encodeURIComponent(m.id)}`}>
+                        <button>Dispense</button>
+                      </a>
+                    {/if}
+                  </td>
                 </tr>
               {/each}
             </tbody>
@@ -213,9 +225,9 @@
       {:else}
         <p class="muted">No medications prescribed yet.</p>
       {/if}
-      <a href="/encounters/prescribe?encounter={patient.id}">
-        <button class="primary mt-2">Prescribe medication</button>
-      </a>
+      <p class="muted" style="margin-top:12px">
+        Prescriptions are created during a consultation. Start triage to begin the workflow.
+      </p>
     {/if}
   </div>
 {/if}
